@@ -1,0 +1,19 @@
+{
+  "name": "inkwave-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@inkwave/web",
+    "build": "npm run build --workspace=@inkwave/core && npm run build --workspace=@inkwave/cli && npm run build --workspace=@inkwave/web",
+    "typecheck": "npm run typecheck --workspace=@inkwave/core && npm run typecheck --workspace=@inkwave/cli && npm run typecheck --workspace=@inkwave/web",
+    "test": "npm run test --workspace=@inkwave/core"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
