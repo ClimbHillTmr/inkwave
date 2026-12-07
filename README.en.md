@@ -23,6 +23,17 @@
 
 ---
 
+## Why InkWave?
+
+Piezo Drop-on-Demand (DoD) waveform engineering has long suffered from three tooling gaps:
+1. **Closed Vendor Suites**: Industrial waveform editors are typically tied to proprietary drive electronics and NDAs, limiting cross-platform teaching and reproducible academic publishing.
+2. **Digital Timing Tools Lack Analog Acoustics**: [WaveDrom](https://wavedrom.com/) excels at discrete `0/1` digital timing, but cannot express continuous voltage ramps (`dV/dt`), microsecond dwell times, or cavity pressure reflections.
+3. **Manual Vector Drawings Are Not Versionable**: Hand-drawn figures in Visio/Illustrator cannot be Git-diffed or re-simulated when a dwell or cancellation tail changes.
+
+**InkWave** unifies declarative `InkWaveJSON5` text, direct canvas manipulation, 1D acoustic/LEM physics, electrical DRC checks, and watermark-free vector publishing in one zero-backend workbench.
+
+---
+
 ## Vector Output Gallery (Rendered Zero-DOM via `@inkwave/cli`)
 
 <table>
@@ -55,28 +66,59 @@
 
 ---
 
-## Key Capabilities
+## InkWaveJSON5 Example
 
-| Module | Summary |
+Declare relative durations (`dur_us`) or slew rates (`slew_v_per_us`) without manual timestamp arithmetic:
+
+```json5
+{
+  name: "Unipolar Resonance Trapezoid",
+  mode: "pwl",
+  headProfileId: "generic-mems-thinfilm",
+  pwl: {
+    baseline_v: 0,
+    segments: [
+      { kind: "hold", dur_us: 0.5, to_v: 0, phase: "idle", label: "Pre" },
+      { kind: "ramp", dur_us: 0.6, to_v: 24, phase: "draw", label: "Draw" },
+      { kind: "hold", dur_us: 2.2, to_v: 24, phase: "dwell", label: "Dwell(≈Ta)" },
+      { kind: "ramp", dur_us: 0.6, to_v: 0, phase: "release", label: "Release" },
+      { kind: "hold", dur_us: 4.1, to_v: 0, phase: "idle", label: "Settle" }
+    ]
+  },
+  triggers: [
+    { name: "FIRE_EN", kind: "gate", pulses: [{ start_us: 0.4, dur_us: 3.6, label: "FIRE" }] },
+    { name: "STROBE", kind: "strobe", pulses: [{ start_us: 5.5, dur_us: 0.3, label: "CAM" }] }
+  ]
+}
+```
+
+---
+
+## Key Capabilities & Dual Physics Engines
+
+| Module | Details |
 | :--- | :--- |
-| **Dual Paradigms** | Unified physical time axis (`µs`/`ns`) for **Continuous PWL Trapezoids** (`dur_us`/`slew` + `GL0..GLk` grayscale overlay) and **Generic Shared-Wall Differential** (`b1/b2/b0` → $\pm V/0$) + trigger/strobe lanes. |
-| **Dual `float64` Physics** | **Bogy–Talke (1984) 1D Acoustic Reflection** + **Helmholtz LEM (RLC RK4)**; Web Worker **1D/2D Sweep Heatmaps** and **Client-Side CSV Calibration** (Parity + Residual plots + one-click apply). |
-| **Bidirectional Editing** | CodeMirror 6 JSON5 (comment-preserving patching), structured form/bit matrix, direct canvas dragging & bit toggling, `Ctrl+Z/Y` undo/redo, and A/B baseline diff. |
-| **DRC Linter** | Voltage bounds, slew limits, min segment duration, return-to-baseline, shared-wall zero-concurrent-edge check, phase-gated $f_{\max}$, capacitive power, and residual ringing grade. |
-| **Open I/O & Exports** | Watermark-free **SVG** (3 skins), **300/600 DPI PNG**, **Vector PDF**, **SPICE PWL**, **CSV**, **AWG `[-1,1]`**, **Scope CSV Overlay**, **URL Hash Share**, and **Python Scripts**. |
+| **Dual Paradigms** | Unified physical time axis (`µs`/`ns`) for **Continuous PWL Trapezoids** (`dur_us`/`slew_v_per_us` + `GL0..GLk` grayscale switcher & multi-level overlay) and **Generic Shared-Wall Differential** (`b1/b2/b0` → $\pm V/0$) + aligned trigger/strobe lanes. |
+| **Dual `float64` Physics** | **Bogy & Talke (1984) 1D Compressible Acoustic Cavity** (open-open reflections $m=0..7$, transit time $T_a$, capillary threshold $P_{\text{cap}}$, nozzle outflow $q(t)$) + **Helmholtz Lumped-Element (LEM RLC RK4)**. |
+| **Web Worker Analytics** | **1D/2D Parameter Sweep Heatmaps** (Drop Volume vs. Residual Ringing toggle, axis ticks, colorbar, hover readout) and **Client-Side CSV Calibration** (Parity + Residual plots, benchmarked against linear voltage baseline, one-click apply). |
+| **Bidirectional Editing** | CodeMirror 6 JSON5 (comment-preserving numeric span patching), structured form/bit matrix, direct canvas node dragging (`Shift` fine-tune) & shared-wall `b1/b2/b0` click-to-toggle, `Ctrl+Z/Y` undo/redo, A/B ghost diff. |
+| **10-Rule DRC Linter** | Voltage bounds, slew limits, min duration, baseline return, shared-wall zero concurrent edges, edge budget, margins, phase-gated $f_{\max}$, capacitive power $P = \frac{1}{2} f C \sum \Delta V^2$, residual RMS grade + custom `HeadProfile` JSON import. |
+| **Open I/O & Exports** | Watermark-free **SVG** (3 skins), **300/600 DPI PNG**, **True Vector PDF**, **SPICE `PWL(...)` import/export**, **CSV import/export**, **AWG `[-1, 1]` CSV**, **Oscilloscope CSV auto-align & RMSE**, **URL Hash Share**, and **Python/Matplotlib scripts**. |
 
 ---
 
 ## Intended Use Cases & Conceptual Ecosystem Mapping
 
-> **Intended Use**: Offline academic research, engineering education, pre-lab simulation, and publication figure authoring across NIL, printed electronics, bioprinting, and 3D binder jetting.
-> **Nominative Fair Use**: Implements generic textbook physical paradigms only—does **not** decode, generate, or imply compatibility with proprietary vendor binaries or protocols.
+* **Domains**: Nanoimprint Lithography (NIL), printed electronics & OLED/QLED patterning, bioprinting & microfluidics, ceramic/metal 3D binder jetting, university acoustics/inkjet courses, and publication-grade figure authoring.
+
+> **Nominative Fair Use Only — No Binary Compatibility or Endorsement Implied**
+> InkWave implements **generic textbook physical paradigms** only and does **not** decode, generate, or imply compatibility with proprietary vendor binaries or protocols.
 
 | InkWave Paradigm | Conceptual Alignment in Public Literature | Actual I/O |
 | :--- | :--- | :--- |
-| **Continuous PWL (`pwl`)** | Thin-film MEMS & bulk-piezo trapezoidal drive literature (e.g., Fujifilm Dimatix, Epson, Ricoh, Kyocera, Konica Minolta). | Compiles relative segments, simulates 1D acoustics, exports `SVG/PDF/SPICE/CSV`. |
-| **Shared-Wall (`shared-wall`)** | Shear-mode shared-wall actuator textbooks (e.g., Xaar, Toshiba Tec). | Synthesizes $V_{\text{wall}}(t)$ from generic `0/1` switch tracks. |
-| **Instruments & SPICE** | Generic CSV / `PWL(...)` workflows for oscilloscopes/AWGs (Tektronix, Keysight, Rigol) and SPICE (LTspice, ngspice). | Parses scope CSVs for overlay/RMSE and exports AWG/SPICE files. |
+| **Continuous PWL (`pwl`)** | General trapezoidal drive schemes described in public literature for thin-film MEMS & bulk-piezo printhead families (e.g., *Fujifilm Dimatix*, *Epson*, *Ricoh*, *Kyocera*, *Konica Minolta*, *Seiko Instruments*). | Compiles relative segments, simulates 1D acoustics, exports `SVG/PDF/SPICE/CSV`. |
+| **Shared-Wall (`shared-wall`)** | Shear-mode shared-wall actuator textbooks (e.g., *Xaar*, *Toshiba Tec*) with multi-phase firing and active/inactive wall differentials. | Synthesizes $V_{\text{wall}}(t)$ from generic `0/1` switch tracks for modeling & teaching. |
+| **Instruments & SPICE** | Generic CSV / `PWL(...)` workflows for benchtop oscilloscopes & AWGs (e.g., *Tektronix*, *Keysight*, *Rigol*, *Rohde & Schwarz*) and SPICE simulators (*LTspice*, *ngspice*, *QSPICE*). | Parses scope CSVs for overlay/RMSE and exports AWG/SPICE files. |
 
 ---
 
@@ -87,8 +129,8 @@ npm install
 npm run typecheck && npm test && npm run build
 npm run dev         # Launch local Web Workbench
 
-# CLI rendering & linting
-node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light
+# Zero-DOM CLI rendering & linting
+node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en
 node packages/cli/dist/cli.js lint wave.json5
 ```
 
@@ -116,9 +158,31 @@ registry.registerDrcRule((compiled, profile, sim) => []);
 
 ---
 
+## FAQ
+
+1. **How is InkWave different from WaveDrom?**
+   WaveDrom targets discrete `0/1` digital logic, registers, and gates; InkWave targets **continuous physical time (`µs`/`ns`), voltage slew rates (`V/µs`), cavity acoustics, and droplet outflow**, serving inkjet and microfluidics workflows.
+2. **Can exported files drive physical printheads directly?**
+   **Not without independent hardware qualification.** InkWave outputs open simulation/lab exchange formats (SPICE `PWL`, generic CSV, normalized AWG CSV) and does not emit proprietary vendor binaries.
+3. **Is my uploaded oscilloscope or calibration CSV sent to any server?**
+   **No.** InkWave is 100% client-side; all simulation, trace alignment, and parameter fitting run locally in your browser.
+
+---
+
+## Citation (BibTeX)
+
+```bibtex
+@software{inkwave2026,
+  title   = {InkWave: A Clean-Room Open-Source Piezo Inkjet Waveform Workbench},
+  year    = {2026},
+  version = {0.2.0},
+  url     = {https://github.com/ClimbHillTmr/inkwave}
+}
+```
+
 ## Clean-Room Policy, Trademarks & Notices
 
 - **Clean-Room Isolation**: Ships only generic textbook presets and synthetic demo data; zero proprietary vendor files or reverse-engineered protocols.
-- **Trademarks & Non-Affiliation**: Third-party trademarks belong to their respective owners and are cited solely for descriptive nominative reference; InkWave is unaffiliated and unendorsed.
+- **Trademarks & Non-Affiliation**: All third-party trademarks belong to their respective owners and are cited solely for descriptive nominative reference; InkWave is unaffiliated and unendorsed.
 - **Hardware Safety**: Provided **"AS IS"** under the [MIT License](LICENSE). **Do not** drive physical printheads without independent electrical, thermal, and manufacturer-approved qualification.
 - **Commercial Patent FTO**: Commercial users are solely responsible for independent patent Freedom-to-Operate review on specific multi-pulse/grayscale drive recipes.
