@@ -179,6 +179,18 @@ export function renderWaveformSvg(
     yMinV = Math.min(yMinV, options.ghostOverlay.vMin - vPad);
     yMaxV = Math.max(yMaxV, options.ghostOverlay.vMax + vPad);
   }
+  const showGrayOverlay =
+    (options.showGrayscaleOverlay ?? false) &&
+    !!compiled.grayscaleTraces &&
+    compiled.grayscaleTraces.length > 1;
+  if (showGrayOverlay && compiled.grayscaleTraces) {
+    for (const tr of compiled.grayscaleTraces) {
+      for (const bp of tr.breakpoints) {
+        yMinV = Math.min(yMinV, bp.v - vPad);
+        yMaxV = Math.max(yMaxV, bp.v + vPad);
+      }
+    }
+  }
   const vSpan = Math.max(1, yMaxV - yMinV);
   const yV = (v: number) => yDriveTop + 14 + ((yMaxV - v) / vSpan) * (drivePanelH - 28);
 
@@ -210,6 +222,19 @@ export function renderWaveformSvg(
       const x1 = xOf(seg.tEnd_us);
       out.push(
         `<rect x="${x0.toFixed(1)}" y="${yDriveTop + 1}" width="${Math.max(1, x1 - x0).toFixed(1)}" height="${drivePanelH - 2}" fill="${fill}"/>`
+      );
+    }
+  }
+
+  // Grayscale multi-level overlay (non-selected levels)
+  if (showGrayOverlay && compiled.grayscaleTraces) {
+    for (const tr of compiled.grayscaleTraces) {
+      if (tr.level === compiled.selectedGrayscale || tr.breakpoints.length === 0) continue;
+      const gd = tr.breakpoints
+        .map((bp, i) => `${i === 0 ? "M" : "L"} ${xOf(bp.t_us).toFixed(1)} ${yV(bp.v).toFixed(1)}`)
+        .join(" ");
+      out.push(
+        `<path d="${gd}" fill="none" stroke="${skin.muted}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.55"/>`
       );
     }
   }
@@ -271,6 +296,36 @@ export function renderWaveformSvg(
       const ym = (yV(seg.vStart) + yV(seg.vEnd)) / 2 - 8;
       out.push(
         `<text x="${xm.toFixed(1)}" y="${Math.max(yDriveTop + 14, ym).toFixed(1)}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${skin.ink}">${esc(seg.label)}</text>`
+      );
+    }
+  }
+
+  // Compact Legend when any overlay is active
+  const hasAnyOverlay = Boolean(options.ghostOverlay || options.scopeOverlay || showGrayOverlay);
+  if ((options.showLegend ?? true) && hasAnyOverlay) {
+    const legendItems: Array<{ label: string; color: string; dash?: string }> = [
+      { label: compiled.selectedGrayscale ? `Active (${compiled.selectedGrayscale})` : "Design", color: skin.driveStroke }
+    ];
+    if (showGrayOverlay) {
+      legendItems.push({ label: "Other GL", color: skin.muted, dash: "3 3" });
+    }
+    if (options.ghostOverlay) {
+      legendItems.push({ label: "Baseline A", color: skin.ghostStroke, dash: "5 4" });
+    }
+    if (options.scopeOverlay) {
+      legendItems.push({ label: "Scope", color: skin.scopeStroke });
+    }
+    let lx = padL + plotW - 10;
+    const ly = yDriveTop + 17;
+    for (let i = legendItems.length - 1; i >= 0; i--) {
+      const item = legendItems[i];
+      const textW = item.label.length * 6.4 + 22;
+      lx -= textW;
+      out.push(
+        `<line x1="${lx.toFixed(1)}" y1="${ly - 4}" x2="${(lx + 14).toFixed(1)}" y2="${ly - 4}" stroke="${item.color}" stroke-width="2" ${item.dash ? `stroke-dasharray="${item.dash}"` : ""}/>`
+      );
+      out.push(
+        `<text x="${(lx + 18).toFixed(1)}" y="${ly}" font-size="10" font-family="ui-monospace, monospace" fill="${skin.muted}">${esc(item.label)}</text>`
       );
     }
   }

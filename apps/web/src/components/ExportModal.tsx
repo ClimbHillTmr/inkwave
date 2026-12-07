@@ -4,9 +4,15 @@ import {
   exportGenericCsv,
   exportSpicePwl,
   generatePythonScript,
+  importGenericCsv,
+  importSpicePwl,
+  parseInkWaveJson5,
   renderWaveformSvg,
+  serializeInkWaveJson5,
   type CompiledWaveform,
   type InkWaveDocument,
+  type ScopeAlignment,
+  type ScopeTrace,
   type SimulationResult,
   type SvgSkinId
 } from "@inkwave/core";
@@ -25,20 +31,46 @@ interface Props {
   sim: SimulationResult;
   skin: SvgSkinId;
   lang: Lang;
+  showTriggers: boolean;
+  showAcoustic: boolean;
+  showGrayscaleOverlay: boolean;
+  ghostOverlay: CompiledWaveform | null;
+  scopeOverlay: { trace: ScopeTrace; alignment: ScopeAlignment } | null;
+  onImportJson5: (nextJson5: string) => void;
   onClose: () => void;
 }
 
-export function ExportModal({ doc, rawJson5, compiled, sim, skin, lang, onClose }: Props) {
+export function ExportModal({
+  doc,
+  rawJson5,
+  compiled,
+  sim,
+  skin,
+  lang,
+  showTriggers,
+  showAcoustic,
+  showGrayscaleOverlay,
+  ghostOverlay,
+  scopeOverlay,
+  onImportJson5,
+  onClose
+}: Props) {
   const t = DICT[lang];
   const [exportSkin, setExportSkin] = useState<SvgSkinId>(skin);
   const [lockEn, setLockEn] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [importErr, setImportErr] = useState<string | null>(null);
 
   const safeSlug = compiled.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
   const getExportSvg = () =>
     renderWaveformSvg(compiled, sim, {
       skin: exportSkin,
-      lang: lockEn ? "en" : lang
+      lang: lockEn ? "en" : lang,
+      showTriggers,
+      showAcoustic,
+      showGrayscaleOverlay,
+      ghostOverlay,
+      scopeOverlay
     });
 
   const handleShare = async () => {
@@ -51,6 +83,28 @@ export function ExportModal({ doc, rawJson5, compiled, sim, skin, lang, onClose 
       setTimeout(() => setCopied(false), 1800);
     } catch {
       // ignore clipboard denial
+    }
+  };
+
+  const handleImportFile = async (file: File) => {
+    try {
+      const txt = await file.text();
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".json5") || lower.endsWith(".json")) {
+        const res = parseInkWaveJson5(txt);
+        if (!res.ok) throw new Error(res.errors.join("; "));
+        onImportJson5(txt);
+      } else if (lower.endsWith(".cir") || lower.endsWith(".sp") || /PWL\s*\(/i.test(txt)) {
+        const imported = importSpicePwl(txt, file.name.replace(/\.[^.]+$/, ""));
+        onImportJson5(serializeInkWaveJson5(imported));
+      } else {
+        const imported = importGenericCsv(txt, file.name.replace(/\.[^.]+$/, ""));
+        onImportJson5(serializeInkWaveJson5(imported));
+      }
+      setImportErr(null);
+      onClose();
+    } catch (e) {
+      setImportErr(e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -102,6 +156,12 @@ export function ExportModal({ doc, rawJson5, compiled, sim, skin, lang, onClose 
           </button>
           <button
             className="iw-btn justify-center"
+            onClick={() => downloadPngFromSvg(getExportSvg(), `${safeSlug}_600dpi.png`, 600)}
+          >
+            {t.png600}
+          </button>
+          <button
+            className="iw-btn justify-center"
             onClick={() => downloadVectorPdfFromSvg(getExportSvg(), `${safeSlug}.pdf`)}
           >
             PDF (Vector)
@@ -138,9 +198,25 @@ export function ExportModal({ doc, rawJson5, compiled, sim, skin, lang, onClose 
           >
             Python Script
           </button>
-          <button className="iw-btn justify-center" onClick={handleShare}>
+          <button className="iw-btn justify-center col-span-2 sm:col-span-3" onClick={handleShare}>
             {copied ? t.copied : t.copyShareUrl}
           </button>
+        </div>
+
+        <div className="pt-2 border-t border-[var(--line)] flex items-center justify-between gap-2">
+          <label className="iw-btn cursor-pointer">
+            {t.importWave}
+            <input
+              type="file"
+              accept=".json5,.json,.cir,.sp,.csv,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleImportFile(f);
+              }}
+            />
+          </label>
+          {importErr && <span className="text-[var(--danger)] truncate">{importErr}</span>}
         </div>
       </div>
     </div>

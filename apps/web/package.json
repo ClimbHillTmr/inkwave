@@ -1,6 +1,6 @@
 {
   "name": "@inkwave/web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -17,7 +17,7 @@
     "@codemirror/lint": "^6.8.4",
     "@codemirror/state": "^6.5.0",
     "@codemirror/view": "^6.36.2",
-    "@inkwave/core": "0.1.0",
+    "@inkwave/core": "0.2.0",
     "codemirror": "^6.0.1",
     "jspdf": "^2.5.2",
     "lucide-react": "^0.468.0",

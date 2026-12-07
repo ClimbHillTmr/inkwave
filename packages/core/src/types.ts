@@ -307,6 +307,8 @@ export interface RenderOptions {
   showAcoustic?: boolean;
   showCallouts?: boolean;
   showPhaseShading?: boolean;
+  showGrayscaleOverlay?: boolean;
+  showLegend?: boolean;
   ghostOverlay?: CompiledWaveform | null;
   scopeOverlay?: {
     trace: ScopeTrace;

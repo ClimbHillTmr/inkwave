@@ -16,12 +16,31 @@ interface Props {
   lang: Lang;
   showTriggers: boolean;
   showAcoustic: boolean;
+  showGrayscaleOverlay?: boolean;
+  hasGrayscale?: boolean;
   ghostOverlay: CompiledWaveform | null;
   scopeOverlay: { trace: ScopeTrace; alignment: ScopeAlignment } | null;
   drcErrorSegments: number[];
   hoverTimeUs: number | null;
   onHoverTime: (t_us: number | null) => void;
   onDragSegment: (segIndex: number, nextDurUs: number, nextToV: number) => void;
+  onDragEnd: () => void;
+  onToggleSharedBit?: (track: "activeOn" | "inactive" | "activeOff", index: number) => void;
+}
+
+function interpolateTraceValue(t_us: Float64Array, v: Float64Array, queryT: number): number | null {
+  const n = t_us.length;
+  if (n === 0 || queryT < t_us[0] || queryT > t_us[n - 1]) return null;
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (t_us[mid] <= queryT) lo = mid;
+    else hi = mid;
+  }
+  const dt = t_us[hi] - t_us[lo];
+  if (dt <= 1e-12) return v[lo];
+  return v[lo] + (v[hi] - v[lo]) * ((queryT - t_us[lo]) / dt);
 }
 
 export function InteractiveCanvas({
@@ -31,12 +50,16 @@ export function InteractiveCanvas({
   lang,
   showTriggers,
   showAcoustic,
+  showGrayscaleOverlay = false,
+  hasGrayscale = false,
   ghostOverlay,
   scopeOverlay,
   drcErrorSegments,
   hoverTimeUs,
   onHoverTime,
-  onDragSegment
+  onDragSegment,
+  onDragEnd,
+  onToggleSharedBit
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [draggingSeg, setDraggingSeg] = useState<number | null>(null);
@@ -54,19 +77,31 @@ export function InteractiveCanvas({
         width: W,
         showTriggers,
         showAcoustic,
+        showGrayscaleOverlay,
         ghostOverlay,
         scopeOverlay,
         drcErrorSegments
       }),
-    [compiled, sim, skin, lang, showTriggers, showAcoustic, ghostOverlay, scopeOverlay, drcErrorSegments]
+    [
+      compiled,
+      sim,
+      skin,
+      lang,
+      showTriggers,
+      showAcoustic,
+      showGrayscaleOverlay,
+      ghostOverlay,
+      scopeOverlay,
+      drcErrorSegments
+    ]
   );
 
   const maxT = Math.max(compiled.duration_us, 0.1);
   const hasShared = compiled.mode === "shared-wall" && !!compiled.sharedWall;
-  const trigRows =
-    (showTriggers ? (hasShared ? 3 : 0) + compiled.triggers.length : 0);
+  const trigRows = showTriggers ? (hasShared ? 3 : 0) + compiled.triggers.length : 0;
   const trigH = trigRows > 0 ? trigRows * 26 + 14 : 0;
-  const yDriveTop = 44 + (trigH > 0 ? trigH + 18 : 0);
+  const yTrigTop = 44;
+  const yDriveTop = yTrigTop + (trigH > 0 ? trigH + 18 : 0);
   const driveH = 200;
 
   const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.16);
@@ -75,6 +110,14 @@ export function InteractiveCanvas({
   if (ghostOverlay) {
     yMinV = Math.min(yMinV, ghostOverlay.vMin - vPad);
     yMaxV = Math.max(yMaxV, ghostOverlay.vMax + vPad);
+  }
+  if (showGrayscaleOverlay && compiled.grayscaleTraces) {
+    for (const tr of compiled.grayscaleTraces) {
+      for (const bp of tr.breakpoints) {
+        yMinV = Math.min(yMinV, bp.v - vPad);
+        yMaxV = Math.max(yMaxV, bp.v + vPad);
+      }
+    }
   }
   const vSpan = Math.max(1, yMaxV - yMinV);
   const xOf = (t: number) => padL + (Math.max(0, Math.min(maxT, t)) / maxT) * plotW;
@@ -92,6 +135,13 @@ export function InteractiveCanvas({
     return { t, v, svgX };
   };
 
+  const finishDrag = () => {
+    if (draggingSeg !== null) {
+      setDraggingSeg(null);
+      onDragEnd();
+    }
+  };
+
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const pt = clientToTimeV(e.clientX, e.clientY);
     if (!pt) return;
@@ -100,7 +150,7 @@ export function InteractiveCanvas({
     } else {
       onHoverTime(null);
     }
-    if (draggingSeg !== null && compiled.mode === "pwl") {
+    if (draggingSeg !== null && compiled.mode === "pwl" && !hasGrayscale) {
       const seg = compiled.segments[draggingSeg];
       if (!seg) return;
       const snap = !e.shiftKey;
@@ -114,7 +164,6 @@ export function InteractiveCanvas({
     }
   };
 
-  // Sample values at hoverTimeUs for live readout
   const readout = useMemo(() => {
     if (hoverTimeUs === null) return null;
     const idx = Math.min(
@@ -122,13 +171,29 @@ export function InteractiveCanvas({
       Math.max(0, Math.round(hoverTimeUs / compiled.dt_us))
     );
     const pIdx = Math.min(sim.p_v_eq.length - 1, idx);
+    const prevIdx = Math.max(0, idx - 1);
+    const dvdt =
+      idx > prevIdx
+        ? (compiled.v[idx] - compiled.v[prevIdx]) / ((idx - prevIdx) * compiled.dt_us)
+        : 0;
+    let vMeas: number | null = null;
+    if (scopeOverlay) {
+      const raw = interpolateTraceValue(
+        scopeOverlay.trace.t_us,
+        scopeOverlay.trace.v,
+        hoverTimeUs - scopeOverlay.alignment.dt_shift_us
+      );
+      if (raw !== null) vMeas = raw + scopeOverlay.alignment.dv_offset_v;
+    }
     return {
       t: hoverTimeUs,
       v: compiled.v[idx] ?? 0,
+      dvdt,
       p: sim.p_v_eq[pIdx] ?? 0,
-      q: sim.q_proxy[pIdx] ?? 0
+      q: sim.q_proxy[pIdx] ?? 0,
+      vMeas
     };
-  }, [hoverTimeUs, compiled, sim]);
+  }, [hoverTimeUs, compiled, sim, scopeOverlay]);
 
   return (
     <div className="space-y-2">
@@ -136,9 +201,9 @@ export function InteractiveCanvas({
         ref={wrapperRef}
         className="relative w-full overflow-hidden rounded-lg border border-[var(--line)] select-none"
         onPointerMove={handlePointerMove}
-        onPointerUp={() => setDraggingSeg(null)}
+        onPointerUp={finishDrag}
         onPointerLeave={() => {
-          setDraggingSeg(null);
+          finishDrag();
           onHoverTime(null);
         }}
       >
@@ -147,7 +212,7 @@ export function InteractiveCanvas({
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
 
-        {/* Interactive Overlay for Crosshair & Draggable PWL Nodes */}
+        {/* Interactive Overlay: Crosshair, Draggable PWL Nodes & Clickable Shared-Wall Bits */}
         <svg
           className="absolute inset-0 w-full h-full pointer-events-none"
           viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? 170 + 18 : 0) + 38}`}
@@ -165,6 +230,7 @@ export function InteractiveCanvas({
           )}
 
           {compiled.mode === "pwl" &&
+            !hasGrayscale &&
             compiled.segments.map((seg) => {
               const cx = xOf(seg.tEnd_us);
               const cy = yV(seg.vEnd);
@@ -186,27 +252,62 @@ export function InteractiveCanvas({
                 />
               );
             })}
+
+          {hasShared &&
+            showTriggers &&
+            onToggleSharedBit &&
+            compiled.sharedWall &&
+            (["activeOn", "inactive", "activeOff"] as const).map((trKey, rowIdx) => {
+              const sw = compiled.sharedWall!;
+              const ry = yTrigTop + 8 + rowIdx * 26;
+              const cellW = plotW / sw.nSamples;
+              return Array.from({ length: sw.nSamples }, (_, idx) => (
+                <rect
+                  key={`${trKey}-${idx}`}
+                  x={padL + idx * cellW}
+                  y={ry}
+                  width={cellW}
+                  height={24}
+                  fill="transparent"
+                  className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleSharedBit(trKey, idx);
+                  }}
+                >
+                  <title>{`${trKey}[${idx}] (click to toggle)`}</title>
+                </rect>
+              ));
+            })}
         </svg>
       </div>
 
       {/* Live Crosshair Telemetry Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-[11.5px] font-mono-code">
         {readout ? (
-          <div className="flex flex-wrap gap-4">
+          <div className="flex flex-wrap gap-3.5">
             <span>t = {readout.t.toFixed(2)} µs</span>
             <span>V = {readout.v.toFixed(2)} V</span>
+            <span>dV/dt = {readout.dvdt.toFixed(1)} V/µs</span>
             <span>p = {readout.p.toFixed(2)} V-eq</span>
             <span>q = {readout.q.toFixed(2)}</span>
+            {readout.vMeas !== null && (
+              <span className="text-[var(--accent)]">V_meas = {readout.vMeas.toFixed(2)} V</span>
+            )}
           </div>
         ) : (
           <span className="text-[var(--muted)]">
             {compiled.mode === "pwl"
-              ? lang === "zh"
-                ? "提示：可直接拖拽波形圆点改时长/电压（按住 Shift 精细微调）"
-                : "Tip: Drag waveform nodes to edit duration/voltage (hold Shift for fine-tune)"
+              ? hasGrayscale
+                ? lang === "zh"
+                  ? "多灰阶模板：请在上方切换 GL0..GL3 槽位或在左侧 JSON5 编辑各子滴分段"
+                  : "Grayscale preset: switch GL0..GL3 above or edit slot segments in JSON5"
+                : lang === "zh"
+                  ? "提示：可直接拖拽波形圆点改时长/电压（按住 Shift 精细微调）"
+                  : "Tip: Drag waveform nodes to edit duration/voltage (hold Shift for fine-tune)"
               : lang === "zh"
-                ? "提示：在左侧开关矩阵点击 0/1 格，或悬停查看共享壁电压差"
-                : "Tip: Click 0/1 cells in the left matrix or hover to inspect wall deflection"}
+                ? "提示：可直接点击画布上方 b1/b2/b0 轨道或左侧矩阵切换 0/1"
+                : "Tip: Click b1/b2/b0 tracks directly on the canvas or left matrix to toggle 0/1"}
           </span>
         )}
         <span className="text-[var(--muted)]">

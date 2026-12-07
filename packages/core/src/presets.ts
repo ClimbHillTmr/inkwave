@@ -1,3 +1,4 @@
+import { parseInkWaveJson5 } from "./parser.js";
 import type { InkWaveDocument } from "./types.js";
 
 export interface BuiltinPreset {
@@ -320,5 +321,7 @@ export const SYNTHETIC_CALIBRATION_CSV = `voltage_v,dwell_us,drop_vol_pl,group,w
 
 export function getPresetDocument(presetId: string): InkWaveDocument | null {
   const found = BUILTIN_PRESETS.find((p) => p.id === presetId);
-  return found ? (null as unknown as InkWaveDocument) : null;
+  if (!found) return null;
+  const parsed = parseInkWaveJson5(found.json5);
+  return parsed.ok && parsed.doc ? parsed.doc : null;
 }

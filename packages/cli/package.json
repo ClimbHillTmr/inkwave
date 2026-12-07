@@ -1,6 +1,6 @@
 {
   "name": "@inkwave/cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CLI for rendering, linting, and exporting InkWave JSON5 piezo inkjet waveforms.",
   "license": "MIT",
   "type": "module",
@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@inkwave/core": "0.1.0"
+    "@inkwave/core": "0.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILTIN_PRESETS, compileWaveform, parseInkWaveJson5 } from "../src/index.js";
+import { BUILTIN_PRESETS, compileWaveform, getPresetDocument, parseInkWaveJson5 } from "../src/index.js";
 
 describe("compiler", () => {
   it("computes reciprocal duration from slew_v_per_us and vice versa", () => {
@@ -45,5 +45,7 @@ describe("compiler", () => {
     expect(gl0.vMax).toBeCloseTo(6, 5);
     expect(gl3.vMax).toBeCloseTo(23, 5);
     expect(gl3.grayscaleTraces?.length).toBe(4);
+    expect(getPresetDocument("unipolar-resonance")?.name).toBe("Unipolar Resonance Trapezoid");
+    expect(getPresetDocument("nonexistent-id")).toBeNull();
   });
 });

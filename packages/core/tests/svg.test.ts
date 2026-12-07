@@ -24,5 +24,11 @@ describe("zero-DOM SVG renderer", () => {
         expect(svg).not.toContain("SIMULATION ONLY");
       }
     }
+    const gsDoc = parseInkWaveJson5(BUILTIN_PRESETS[2].json5).doc!;
+    const gsComp = compileWaveform(gsDoc);
+    const gsSvg = renderWaveformSvg(gsComp, runPhysicsSimulation(gsComp, gsDoc.physics), {
+      showGrayscaleOverlay: true
+    });
+    expect(gsSvg).toContain("Other GL");
   });
 });

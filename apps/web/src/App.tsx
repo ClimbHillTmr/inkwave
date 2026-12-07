@@ -2,9 +2,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BUILTIN_PRESETS,
   DEFAULT_HEAD_PROFILES,
+  SYNTHETIC_SCOPE_CSV,
+  alignScopeTrace,
   compileWaveform,
+  encodeBitTrackString,
   getHeadProfileById,
+  parseBitTrack,
   parseInkWaveJson5,
+  parseOscilloscopeCsv,
   patchJson5Number,
   runDrc,
   runPhysicsSimulation,
@@ -12,6 +17,7 @@ import {
   type CompiledWaveform,
   type HeadProfile,
   type InkWaveDocument,
+  type PhysicsEngineId,
   type ScopeAlignment,
   type ScopeTrace,
   type SvgSkinId
@@ -39,6 +45,19 @@ import { SweepPanel } from "./components/SweepPanel.js";
 import { DICT, type Lang } from "./i18n/dict.js";
 import { decodeStateFromHash } from "./utils/urlShare.js";
 
+function detectInitialLang(): Lang {
+  try {
+    const saved = localStorage.getItem("inkwave-lang");
+    if (saved === "zh" || saved === "en") return saved;
+    if (typeof navigator !== "undefined" && navigator.language.toLowerCase().startsWith("zh")) {
+      return "zh";
+    }
+  } catch {
+    // ignore
+  }
+  return "en";
+}
+
 export function App() {
   const initialHashText = useMemo(() => decodeStateFromHash(window.location.hash), []);
   const [rawText, setRawText] = useState<string>(initialHashText ?? BUILTIN_PRESETS[0].json5);
@@ -49,7 +68,7 @@ export function App() {
     const attr = document.documentElement.getAttribute("data-theme");
     return attr === "dark" ? "dark" : "light";
   });
-  const [lang, setLang] = useState<Lang>("en");
+  const [lang, setLang] = useState<Lang>(detectInitialLang);
   const [leftTab, setLeftTab] = useState<"code" | "form">("code");
   const [mainTab, setMainTab] = useState<"workbench" | "sweep" | "calibrate">("workbench");
 
@@ -57,6 +76,7 @@ export function App() {
   const [showTriggers, setShowTriggers] = useState(true);
   const [showAcoustic, setShowAcoustic] = useState(true);
   const [showSchematic, setShowSchematic] = useState(true);
+  const [showGrayscaleOverlay, setShowGrayscaleOverlay] = useState(true);
   const [hoverTimeUs, setHoverTimeUs] = useState<number | null>(null);
 
   const [customProfiles, setCustomProfiles] = useState<HeadProfile[]>([]);
@@ -81,6 +101,14 @@ export function App() {
     }
   }, [theme]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem("inkwave-lang", lang);
+    } catch {
+      // ignore
+    }
+  }, [lang]);
+
   const commitText = useCallback(
     (next: string) => {
       setRawText(next);
@@ -98,21 +126,39 @@ export function App() {
   const canUndo = histIdx > 0;
   const canRedo = histIdx < history.length - 1;
 
-  const undo = () => {
+  const undo = useCallback(() => {
     if (!canUndo) return;
     const nextIdx = histIdx - 1;
     setHistIdx(nextIdx);
     setRawText(history[nextIdx]);
-  };
+  }, [canUndo, histIdx, history]);
 
-  const redo = () => {
+  const redo = useCallback(() => {
     if (!canRedo) return;
     const nextIdx = histIdx + 1;
     setHistIdx(nextIdx);
     setRawText(history[nextIdx]);
-  };
+  }, [canRedo, histIdx, history]);
 
-  // Parse & retain last valid doc for smooth editing
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.closest(".cm-editor") || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo, redo]);
+
   const parsed = useMemo(() => parseInkWaveJson5(rawText), [rawText]);
   const [lastValidDoc, setLastValidDoc] = useState<InkWaveDocument>(() => {
     const first = parseInkWaveJson5(initialHashText ?? BUILTIN_PRESETS[0].json5);
@@ -181,6 +227,55 @@ export function App() {
     setRawText(nextTxt);
   };
 
+  const handleToggleSharedBit = (
+    track: "activeOn" | "inactive" | "activeOff",
+    idx: number
+  ) => {
+    if (activeDoc.mode !== "shared-wall" || !activeDoc.sharedWall) return;
+    const next = structuredClone(activeDoc);
+    const bits = parseBitTrack(next.sharedWall!.tracks[track]);
+    bits[idx] = bits[idx] ? 0 : 1;
+    next.sharedWall!.tracks[track] = encodeBitTrackString(bits);
+    commitText(serializeInkWaveJson5(next));
+  };
+
+  const handleApplyFittedParams = (
+    engine: PhysicsEngineId,
+    bestParams: Record<string, number>,
+    avgScale: number
+  ) => {
+    const next = structuredClone(activeDoc);
+    if (engine === "bogy-talke-1d") {
+      next.physics = {
+        ...next.physics,
+        engine,
+        bogyTalke: {
+          t_a_us: bestParams.t_a_us ?? 2.2,
+          r_ref: bestParams.r_ref ?? 0.72,
+          p_cap_v: bestParams.p_cap_v ?? 15,
+          tau_n_us: next.physics?.bogyTalke?.tau_n_us ?? 0.45,
+          tau_r_us: next.physics?.bogyTalke?.tau_r_us ?? 0.12,
+          volume_scale_pl_per_v_us: avgScale
+        }
+      };
+    } else {
+      next.physics = {
+        ...next.physics,
+        engine,
+        lem: {
+          f_res_khz: bestParams.f_res_khz ?? 180,
+          zeta: bestParams.zeta ?? 0.18,
+          gain: next.physics?.lem?.gain ?? 1.6,
+          p_cap_v: bestParams.p_cap_v ?? 15,
+          tau_n_us: next.physics?.lem?.tau_n_us ?? 0.45,
+          volume_scale_pl_per_v_us: avgScale
+        }
+      };
+    }
+    commitText(serializeInkWaveJson5(next));
+    setMainTab("workbench");
+  };
+
   const handleUpdateDocFromForm = (nextDoc: InkWaveDocument) => {
     commitText(serializeInkWaveJson5(nextDoc));
   };
@@ -191,7 +286,21 @@ export function App() {
     setGrayscaleLevel(undefined);
     setGhostOverlay(null);
     commitText(p.json5);
+
+    if (id === "scope-overlay-demo") {
+      const parsedPreset = parseInkWaveJson5(p.json5);
+      if (parsedPreset.ok && parsedPreset.doc) {
+        const comp = compileWaveform(parsedPreset.doc);
+        const trace = parseOscilloscopeCsv(SYNTHETIC_SCOPE_CSV, "synthetic_scope.csv");
+        const alignment = alignScopeTrace(comp, trace);
+        setScopeOverlay({ trace, alignment });
+      }
+    } else {
+      setScopeOverlay(null);
+    }
   };
+
+  const hasGrayscale = Boolean(activeDoc.grayscale && activeDoc.grayscale.levels.length > 0);
 
   return (
     <div className="min-h-screen flex flex-col">
@@ -212,6 +321,9 @@ export function App() {
               >
                 InkWave
               </strong>
+              <span className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                v0.2.0
+              </span>
             </div>
             <span className="hidden md:inline-block pl-3 border-l border-[var(--line-strong)] text-xs text-[var(--muted)] truncate">
               {t.tagline}
@@ -392,6 +504,41 @@ export function App() {
                   </div>
                 </div>
 
+                {/* Grayscale Quick Switcher & Multi-Level Overlay Bar */}
+                {hasGrayscale && activeDoc.grayscale && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-xs">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-[var(--muted)]">{t.grayscaleLevel}:</span>
+                      {activeDoc.grayscale.levels.map((lvl) => {
+                        const active = compiled.selectedGrayscale === lvl.level;
+                        return (
+                          <button
+                            key={lvl.level}
+                            className={`px-2 py-0.5 rounded font-mono-code border text-[11px] ${
+                              active
+                                ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
+                                : "bg-[var(--surface)] border-[var(--line)] text-[var(--ink-secondary)]"
+                            }`}
+                            onClick={() => setGrayscaleLevel(lvl.level)}
+                          >
+                            {lvl.level}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      className={`iw-btn text-[11px] ${
+                        showGrayscaleOverlay
+                          ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]"
+                          : ""
+                      }`}
+                      onClick={() => setShowGrayscaleOverlay(!showGrayscaleOverlay)}
+                    >
+                      {t.overlayGrayscale}
+                    </button>
+                  </div>
+                )}
+
                 <InteractiveCanvas
                   compiled={compiled}
                   sim={sim}
@@ -399,12 +546,16 @@ export function App() {
                   lang={lang}
                   showTriggers={showTriggers}
                   showAcoustic={showAcoustic}
+                  showGrayscaleOverlay={showGrayscaleOverlay}
+                  hasGrayscale={hasGrayscale}
                   ghostOverlay={ghostOverlay}
                   scopeOverlay={scopeOverlay}
                   drcErrorSegments={drcErrorSegments}
                   hoverTimeUs={hoverTimeUs}
                   onHoverTime={setHoverTimeUs}
                   onDragSegment={handleDragSegment}
+                  onDragEnd={() => commitText(rawText)}
+                  onToggleSharedBit={handleToggleSharedBit}
                 />
               </div>
 
@@ -426,13 +577,15 @@ export function App() {
           <SweepPanel doc={activeDoc} physics={effectivePhysics} lang={lang} />
         )}
 
-        {mainTab === "calibrate" && <CalibrationPanel doc={activeDoc} lang={lang} />}
+        {mainTab === "calibrate" && (
+          <CalibrationPanel doc={activeDoc} lang={lang} onApplyParams={handleApplyFittedParams} />
+        )}
       </main>
 
       {/* Non-intrusive safety & clean-room footer */}
       <footer className="border-t border-[var(--line)] bg-[var(--bg-alt)] py-3 px-4 text-center text-[11.5px] text-[var(--muted)]">
         <div className="max-w-[1380px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>MIT License · InkWave Clean-Room Open-Source Project</span>
+          <span>MIT License · InkWave v0.2.0 Clean-Room Open-Source Project</span>
           <span>{t.disclaimer}</span>
         </div>
       </footer>
@@ -455,6 +608,12 @@ export function App() {
           sim={sim}
           skin={effectiveSkin}
           lang={lang}
+          showTriggers={showTriggers}
+          showAcoustic={showAcoustic}
+          showGrayscaleOverlay={showGrayscaleOverlay}
+          ghostOverlay={ghostOverlay}
+          scopeOverlay={scopeOverlay}
+          onImportJson5={(txt) => commitText(txt)}
           onClose={() => setShowExportModal(false)}
         />
       )}

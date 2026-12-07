@@ -1,6 +1,6 @@
 {
   "name": "@inkwave/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Zero-DOM piezo inkjet waveform compiler, 1D Bogy-Talke & LEM physics simulators, DRC linter, codecs, and vector SVG renderer.",
   "license": "MIT",
   "type": "module",
