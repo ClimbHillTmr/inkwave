@@ -30,6 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Build core declarations
+        run: npm run build --workspace=@inkwave/core
+
       - name: Typecheck
         run: npm run typecheck
 
