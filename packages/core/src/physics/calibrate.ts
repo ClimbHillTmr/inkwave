@@ -56,6 +56,7 @@ export function parseCalibrationCsv(csvText: string): CalibrationPoint[] {
 function buildPointDoc(baseDoc: InkWaveDocument, pt: CalibrationPoint): InkWaveDocument {
   const doc: InkWaveDocument = structuredClone(baseDoc);
   if (doc.mode === "pwl" && doc.pwl) {
+    delete doc.grayscale;
     const base = doc.pwl.baseline_v ?? 0;
     const peak = Math.max(
       1e-6,

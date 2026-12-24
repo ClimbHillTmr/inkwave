@@ -86,7 +86,7 @@ export function ParamFormPane({
   };
 
   return (
-    <div className="divide-y divide-[var(--line)] iw-text-sm overflow-y-auto max-h-[580px]">
+    <div className="divide-y divide-[var(--line)] iw-text-sm h-full overflow-y-auto">
       {/* Section 1: Profile & Physics Engine (flat hairline section, zero nested boxes) */}
       <div className="p-3.5 space-y-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

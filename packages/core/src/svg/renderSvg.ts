@@ -18,11 +18,24 @@ function niceStep(range: number, targetTicks = 5): number {
   return mult * pow10;
 }
 
+export const WAVEFORM_LAYOUT = {
+  defaultWidth: 920,
+  padL: 76,
+  padR: 24,
+  topHeaderH: 34,
+  triggerRowH: 22,
+  triggerPadH: 10,
+  drivePanelH: 160,
+  acousticPanelH: 136,
+  gap: 14,
+  bottomAxisH: 32
+} as const;
+
 /**
- * Subtractive SVG waveform renderer aligned with google-gemini/demolab `research-visuals`:
+ * Subtractive panoramic SVG waveform renderer aligned with google-gemini/demolab `research-visuals`:
  * - Uniform flat ground, zero panel boxes, zero gradients, zero raw underscore slugs
- * - Band-scoped quiet hairlines that never cut across inter-panel whitespace
- * - Plain sans-serif with tabular numerals (`tabular-nums`) and solid ground halos
+ * - Panoramic proportions for single-screen desktop instrument display and publication figures
+ * - Slope-aware callout positioning so labels never collide with waveform breakpoints
  */
 export function renderWaveformSvg(
   compiled: CompiledWaveform,
@@ -31,9 +44,18 @@ export function renderWaveformSvg(
 ): string {
   const skin = SVG_SKINS[options.skin ?? "nature-light"];
   const lang = options.lang ?? "en";
-  const W = options.width ?? 860;
-  const padL = 82;
-  const padR = 28;
+  const W = options.width ?? WAVEFORM_LAYOUT.defaultWidth;
+  const {
+    padL,
+    padR,
+    topHeaderH,
+    triggerRowH,
+    triggerPadH,
+    drivePanelH,
+    acousticPanelH: rawAcousticH,
+    gap,
+    bottomAxisH
+  } = WAVEFORM_LAYOUT;
   const plotW = W - padL - padR;
 
   const hasSharedTracks = compiled.mode === "shared-wall" && !!compiled.sharedWall;
@@ -43,15 +65,10 @@ export function renderWaveformSvg(
   const showShading = options.showPhaseShading ?? true;
   const drcErrSet = new Set(options.drcErrorSegments ?? []);
 
-  const triggerRowH = 26;
   const triggerCount =
     (hasSharedTracks ? 3 : 0) + (options.showTriggers !== false ? compiled.triggers.length : 0);
-  const triggerPanelH = hasTriggers && triggerCount > 0 ? triggerCount * triggerRowH + 14 : 0;
-  const drivePanelH = 200;
-  const acousticPanelH = showAcoustic ? 170 : 0;
-  const gap = 18;
-  const topHeaderH = 44;
-  const bottomAxisH = 38;
+  const triggerPanelH = hasTriggers && triggerCount > 0 ? triggerCount * triggerRowH + triggerPadH : 0;
+  const acousticPanelH = showAcoustic ? rawAcousticH : 0;
 
   const yTrigTop = topHeaderH;
   const yDriveTop = yTrigTop + (triggerPanelH > 0 ? triggerPanelH + gap : 0);
@@ -69,20 +86,20 @@ export function renderWaveformSvg(
   out.push(`<style>text { font-variant-numeric: tabular-nums; }</style>`);
   out.push(`<rect x="0" y="0" width="${W}" height="${totalH}" fill="${skin.bg}"/>`);
 
-  // Single declarative heading + concise tabular summary (plain sans-serif, zero raw slugs)
+  // Single declarative heading + concise tabular summary
   const titleText = options.titleOverride ?? compiled.name;
   const subLabel =
     compiled.mode === "shared-wall" && compiled.sharedWall
       ? `Shared-wall · SClk ${compiled.sharedWall.sclk_ns} ns · ${compiled.sharedWall.drive_v} V`
       : `PWL · ${compiled.duration_us.toFixed(2)} µs · ${compiled.vMin.toFixed(1)} to ${compiled.vMax.toFixed(1)} V`;
   out.push(
-    `<text x="${padL}" y="25" font-size="14.5" font-weight="700" letter-spacing="-0.02em" fill="${skin.ink}">${esc(titleText)}</text>`
+    `<text x="${padL}" y="21" font-size="14" font-weight="700" letter-spacing="-0.02em" fill="${skin.ink}">${esc(titleText)}</text>`
   );
   out.push(
-    `<text x="${W - padR}" y="25" text-anchor="end" font-size="12" fill="${skin.muted}">${esc(subLabel)}</text>`
+    `<text x="${W - padR}" y="21" text-anchor="end" font-size="11.5" fill="${skin.muted}">${esc(subLabel)}</text>`
   );
 
-  // Band-scoped vertical X hairlines (never cutting across inter-panel whitespace)
+  // Band-scoped vertical X hairlines
   const tStep = niceStep(maxT, 6);
   const yGridBottom = totalH - bottomAxisH;
   const bands: Array<[number, number]> = [];
@@ -97,24 +114,22 @@ export function renderWaveformSvg(
         `<line x1="${x}" y1="${bTop}" x2="${x}" y2="${bBot}" stroke="${skin.grid}" stroke-width="1"/>`
       );
     }
-    // Crisp tick mark on bottom time axis
     out.push(
-      `<line x1="${x}" y1="${yGridBottom}" x2="${x}" y2="${yGridBottom + 4}" stroke="${skin.axis}" stroke-width="1"/>`
+      `<line x1="${x}" y1="${yGridBottom}" x2="${x}" y2="${yGridBottom + 3.5}" stroke="${skin.axis}" stroke-width="1"/>`
     );
     out.push(
-      `<text x="${x}" y="${yGridBottom + 17}" text-anchor="middle" font-size="11.5" fill="${skin.muted}">${Number(t.toFixed(2))}</text>`
+      `<text x="${x}" y="${yGridBottom + 15}" text-anchor="middle" font-size="11" fill="${skin.muted}">${Number(t.toFixed(2))}</text>`
     );
   }
-  // Shared bottom time axis baseline
   out.push(
     `<line x1="${padL}" y1="${yGridBottom}" x2="${padL + plotW}" y2="${yGridBottom}" stroke="${skin.axis}" stroke-width="1"/>`
   );
   const xLabel = lang === "zh" ? "时间 (µs)" : "Time (µs)";
   out.push(
-    `<text x="${padL + plotW / 2}" y="${totalH - 5}" text-anchor="middle" font-size="12" font-weight="600" fill="${skin.muted}">${esc(xLabel)}</text>`
+    `<text x="${padL + plotW / 2}" y="${totalH - 3}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${skin.muted}">${esc(xLabel)}</text>`
   );
 
-  // Band 1: Digital Triggers & Shared-Wall Switch Tracks (unboxed, separated by quiet baseline)
+  // Band 1: Digital Triggers & Shared-Wall Switch Tracks
   if (triggerPanelH > 0) {
     out.push(
       `<line x1="${padL}" y1="${yTrigTop + triggerPanelH}" x2="${padL + plotW}" y2="${yTrigTop + triggerPanelH}" stroke="${skin.grid}" stroke-width="1"/>`
@@ -128,11 +143,11 @@ export function renderWaveformSvg(
         { name: "b0 (off)", bits: sw.b0_activeOff, color: skin.trackB0 }
       ];
       for (const tr of trackDefs) {
-        const ry = yTrigTop + 8 + rowIdx * triggerRowH;
-        const yLo = ry + 18;
-        const yHi = ry + 4;
+        const ry = yTrigTop + 5 + rowIdx * triggerRowH;
+        const yLo = ry + 15;
+        const yHi = ry + 3;
         out.push(
-          `<text x="${padL - 10}" y="${ry + 15}" text-anchor="end" font-size="11" font-weight="500" fill="${skin.muted}">${esc(tr.name)}</text>`
+          `<text x="${padL - 9}" y="${ry + 13}" text-anchor="end" font-size="10.5" font-weight="500" fill="${skin.muted}">${esc(tr.name)}</text>`
         );
         out.push(
           `<line x1="${padL}" y1="${yLo}" x2="${padL + plotW}" y2="${yLo}" stroke="${skin.grid}" stroke-width="1"/>`
@@ -145,17 +160,17 @@ export function renderWaveformSvg(
           d += i === 0 ? `M ${x0.toFixed(1)} ${y}` : ` V ${y}`;
           d += ` H ${x1.toFixed(1)}`;
         }
-        out.push(`<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="1.75"/>`);
+        out.push(`<path d="${d}" fill="none" stroke="${tr.color}" stroke-width="1.65"/>`);
         rowIdx++;
       }
     }
 
     for (const lane of compiled.triggers) {
-      const ry = yTrigTop + 8 + rowIdx * triggerRowH;
-      const yLo = ry + 18;
-      const yHi = ry + 4;
+      const ry = yTrigTop + 5 + rowIdx * triggerRowH;
+      const yLo = ry + 15;
+      const yHi = ry + 3;
       out.push(
-        `<text x="${padL - 10}" y="${ry + 15}" text-anchor="end" font-size="11" font-weight="500" fill="${skin.muted}">${esc(lane.name)}</text>`
+        `<text x="${padL - 9}" y="${ry + 13}" text-anchor="end" font-size="10.5" font-weight="500" fill="${skin.muted}">${esc(lane.name)}</text>`
       );
       if (lane.kind === "bus" && lane.segments) {
         for (const seg of lane.segments) {
@@ -167,7 +182,7 @@ export function renderWaveformSvg(
           );
           if (w > 22) {
             out.push(
-              `<text x="${(x0 + w / 2).toFixed(1)}" y="${ry + 15}" text-anchor="middle" font-size="10.5" font-weight="600" fill="${skin.ink}">${esc(seg.label)}</text>`
+              `<text x="${(x0 + w / 2).toFixed(1)}" y="${ry + 13}" text-anchor="middle" font-size="10" font-weight="600" fill="${skin.ink}">${esc(seg.label)}</text>`
             );
           }
         }
@@ -180,11 +195,11 @@ export function renderWaveformSvg(
           const x0 = xOf(p.start_us);
           const x1 = xOf(p.start_us + p.dur_us);
           out.push(
-            `<path d="M ${x0.toFixed(1)} ${yLo} V ${yHi} H ${x1.toFixed(1)} V ${yLo}" fill="none" stroke="${color}" stroke-width="1.8"/>`
+            `<path d="M ${x0.toFixed(1)} ${yLo} V ${yHi} H ${x1.toFixed(1)} V ${yLo}" fill="none" stroke="${color}" stroke-width="1.75"/>`
           );
           if (p.label) {
             out.push(
-              `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${Math.max(yTrigTop + 10, yHi + 9).toFixed(1)}" text-anchor="start" dx="4" font-size="10.5" font-weight="600" fill="${color}" stroke="${skin.bg}" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${esc(p.label)}</text>`
+              `<text x="${((x0 + x1) / 2).toFixed(1)}" y="${Math.max(yTrigTop + 9, yHi + 9).toFixed(1)}" text-anchor="middle" font-size="10" font-weight="600" fill="${color}" stroke="${skin.bg}" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${esc(p.label)}</text>`
             );
           }
         }
@@ -193,8 +208,8 @@ export function renderWaveformSvg(
     }
   }
 
-  // Band 2: Drive Voltage V(t) (unboxed open axes on seamless flat ground)
-  const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.16);
+  // Band 2: Drive Voltage V(t)
+  const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.17);
   let yMinV = Math.min(0, compiled.vMin) - vPad;
   let yMaxV = Math.max(0, compiled.vMax) + vPad;
   if (options.ghostOverlay) {
@@ -216,7 +231,6 @@ export function renderWaveformSvg(
   const vSpan = Math.max(1, yMaxV - yMinV);
   const yV = (v: number) => yDriveTop + 14 + ((yMaxV - v) / vSpan) * (drivePanelH - 28);
 
-  // Subtle phase shading in PWL mode
   if (showShading && compiled.mode === "pwl") {
     for (const seg of compiled.segments) {
       if (!seg.phase || seg.phase === "idle" || seg.dur_us <= 0) continue;
@@ -230,7 +244,6 @@ export function renderWaveformSvg(
     }
   }
 
-  // Horizontal voltage hairlines
   const vStep = niceStep(vSpan, 4);
   const vStart = Math.ceil(yMinV / vStep) * vStep;
   for (let vv = vStart; vv <= yMaxV + 1e-9; vv += vStep) {
@@ -240,7 +253,7 @@ export function renderWaveformSvg(
       `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${padL + plotW}" y2="${yy.toFixed(1)}" stroke="${isZero ? skin.axis : skin.grid}" stroke-width="1" ${isZero ? 'stroke-dasharray="4 3"' : ""}/>`
     );
     out.push(
-      `<text x="${padL - 10}" y="${(yy + 4).toFixed(1)}" text-anchor="end" font-size="11.5" fill="${skin.muted}">${Number(vv.toFixed(1))}</text>`
+      `<text x="${padL - 9}" y="${(yy + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${skin.muted}">${Number(vv.toFixed(1))}</text>`
     );
   }
   out.push(
@@ -248,10 +261,9 @@ export function renderWaveformSvg(
   );
   const vLabel = lang === "zh" ? "驱动电压 (V)" : "Voltage (V)";
   out.push(
-    `<text x="18" y="${yDriveTop + drivePanelH / 2}" text-anchor="middle" font-size="12" font-weight="600" fill="${skin.ink}" transform="rotate(-90 18 ${yDriveTop + drivePanelH / 2})">${esc(vLabel)}</text>`
+    `<text x="16" y="${yDriveTop + drivePanelH / 2}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${skin.ink}" transform="rotate(-90 16 ${yDriveTop + drivePanelH / 2})">${esc(vLabel)}</text>`
   );
 
-  // Grayscale multi-level overlay (non-selected levels)
   if (showGrayOverlay && compiled.grayscaleTraces) {
     for (const tr of compiled.grayscaleTraces) {
       if (tr.level === compiled.selectedGrayscale || tr.breakpoints.length === 0) continue;
@@ -259,12 +271,11 @@ export function renderWaveformSvg(
         .map((bp, i) => `${i === 0 ? "M" : "L"} ${xOf(bp.t_us).toFixed(1)} ${yV(bp.v).toFixed(1)}`)
         .join(" ");
       out.push(
-        `<path d="${gd}" fill="none" stroke="${skin.muted}" stroke-width="1.25" stroke-dasharray="3 3" opacity="0.55"/>`
+        `<path d="${gd}" fill="none" stroke="${skin.muted}" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.55"/>`
       );
     }
   }
 
-  // A/B Ghost Overlay
   if (options.ghostOverlay) {
     const gd = options.ghostOverlay.breakpoints
       .map((bp, i) => `${i === 0 ? "M" : "L"} ${xOf(bp.t_us).toFixed(1)} ${yV(bp.v).toFixed(1)}`)
@@ -274,7 +285,6 @@ export function renderWaveformSvg(
     );
   }
 
-  // Scope CSV Overlay
   if (options.scopeOverlay) {
     const { trace, alignment } = options.scopeOverlay;
     const pts: string[] = [];
@@ -292,7 +302,6 @@ export function renderWaveformSvg(
     }
   }
 
-  // Main drive waveform path (flat subtle fill, crisp 2.25px signal stroke)
   const dMain = compiled.breakpoints
     .map((bp, i) => `${i === 0 ? "M" : "L"} ${xOf(bp.t_us).toFixed(1)} ${yV(bp.v).toFixed(1)}`)
     .join(" ");
@@ -300,35 +309,50 @@ export function renderWaveformSvg(
   const dArea = `${dMain} L ${xOf(maxT).toFixed(1)} ${yZero.toFixed(1)} L ${xOf(0).toFixed(1)} ${yZero.toFixed(1)} Z`;
   out.push(`<path d="${dArea}" fill="${skin.driveFill}"/>`);
   out.push(
-    `<path d="${dMain}" fill="none" stroke="${skin.driveStroke}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`
+    `<path d="${dMain}" fill="none" stroke="${skin.driveStroke}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`
   );
 
-  // Highlight DRC-violating segments
   if (drcErrSet.size > 0 && compiled.mode === "pwl") {
     for (const seg of compiled.segments) {
       if (!drcErrSet.has(seg.index)) continue;
       out.push(
-        `<line x1="${xOf(seg.tStart_us).toFixed(1)}" y1="${yV(seg.vStart).toFixed(1)}" x2="${xOf(seg.tEnd_us).toFixed(1)}" y2="${yV(seg.vEnd).toFixed(1)}" stroke="${skin.drcError}" stroke-width="3.5" stroke-linecap="round"/>`
+        `<line x1="${xOf(seg.tStart_us).toFixed(1)}" y1="${yV(seg.vStart).toFixed(1)}" x2="${xOf(seg.tEnd_us).toFixed(1)}" y2="${yV(seg.vEnd).toFixed(1)}" stroke="${skin.drcError}" stroke-width="3.4" stroke-linecap="round"/>`
       );
     }
   }
 
-  // Direct callout labels on PWL segments with solid flat-ground halo
+  // Slope-aware direct callout labels (zero collision with vertex breakpoint nodes)
   if (showCallouts && compiled.mode === "pwl") {
     for (const seg of compiled.segments) {
       if (!seg.label) continue;
-      const xm = (xOf(seg.tStart_us) + xOf(seg.tEnd_us)) / 2;
-      const yTopPt = Math.min(yV(seg.vStart), yV(seg.vEnd));
-      const isSteep = Math.abs(seg.vEnd - seg.vStart) > 4;
-      const rawY = isSteep ? yTopPt - 6 : (yV(seg.vStart) + yV(seg.vEnd)) / 2 - 9;
-      const ym = Math.max(yDriveTop + 14, Math.min(yDriveTop + drivePanelH - 8, rawY));
+      const x0 = xOf(seg.tStart_us);
+      const x1 = xOf(seg.tEnd_us);
+      const y0 = yV(seg.vStart);
+      const y1 = yV(seg.vEnd);
+      const dv = seg.vEnd - seg.vStart;
+      let lx = (x0 + x1) / 2;
+      let ly = Math.min(y0, y1) - 9;
+      let anchor: "middle" | "end" | "start" = "middle";
+
+      if (dv > 4) {
+        // Rising slope: place cleanly to the upper-left of midpoint
+        lx = (x0 + x1) / 2 - 5;
+        ly = (y0 + y1) / 2 - 6;
+        anchor = "end";
+      } else if (dv < -4) {
+        // Falling slope: place cleanly to the upper-right of midpoint
+        lx = (x0 + x1) / 2 + 5;
+        ly = (y0 + y1) / 2 - 6;
+        anchor = "start";
+      }
+      const clampedY = Math.max(yDriveTop + 13, Math.min(yDriveTop + drivePanelH - 8, ly));
       out.push(
-        `<text x="${xm.toFixed(1)}" y="${ym.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="600" fill="${skin.ink}" stroke="${skin.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">${esc(seg.label)}</text>`
+        `<text x="${lx.toFixed(1)}" y="${clampedY.toFixed(1)}" text-anchor="${anchor}" font-size="10.5" font-weight="600" fill="${skin.ink}" stroke="${skin.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">${esc(seg.label)}</text>`
       );
     }
   }
 
-  // Compact Legend when any overlay is active
+  // Compact Legend
   const hasAnyOverlay = Boolean(options.ghostOverlay || options.scopeOverlay || showGrayOverlay);
   if ((options.showLegend ?? true) && hasAnyOverlay) {
     const legendItems: Array<{ label: string; color: string; dash?: string }> = [
@@ -344,21 +368,21 @@ export function renderWaveformSvg(
       legendItems.push({ label: "Scope", color: skin.scopeStroke });
     }
     let lx = padL + plotW - 6;
-    const ly = yDriveTop + 14;
+    const ly = yDriveTop + 13;
     for (let i = legendItems.length - 1; i >= 0; i--) {
       const item = legendItems[i];
-      const textW = item.label.length * 6.4 + 24;
+      const textW = item.label.length * 6.2 + 24;
       lx -= textW;
       out.push(
         `<line x1="${lx.toFixed(1)}" y1="${ly - 4}" x2="${(lx + 14).toFixed(1)}" y2="${ly - 4}" stroke="${item.color}" stroke-width="2" ${item.dash ? `stroke-dasharray="${item.dash}"` : ""}/>`
       );
       out.push(
-        `<text x="${(lx + 18).toFixed(1)}" y="${ly}" font-size="11" fill="${skin.muted}" stroke="${skin.bg}" stroke-width="3" paint-order="stroke">${esc(item.label)}</text>`
+        `<text x="${(lx + 18).toFixed(1)}" y="${ly}" font-size="10.5" fill="${skin.muted}" stroke="${skin.bg}" stroke-width="3" paint-order="stroke">${esc(item.label)}</text>`
       );
     }
   }
 
-  // Band 3: Acoustic Pressure p(t) + Outflow q(t) (unboxed open axes, proper subscripts, zero raw slugs)
+  // Band 3: Acoustic Pressure p(t) + Outflow q(t)
   if (showAcoustic && sim) {
     let pMin = -sim.p_cap_v;
     let pMax = sim.p_cap_v;
@@ -370,7 +394,7 @@ export function renderWaveformSvg(
     const pLo = pMin - pPad;
     const pHi = pMax + pPad;
     const pSpan = Math.max(1, pHi - pLo);
-    const yP = (p: number) => yAcousticTop + 22 + ((pHi - p) / pSpan) * (acousticPanelH - 36);
+    const yP = (p: number) => yAcousticTop + 20 + ((pHi - p) / pSpan) * (acousticPanelH - 32);
 
     const pStep = niceStep(pSpan, 4);
     const pStart = Math.ceil(pLo / pStep) * pStep;
@@ -381,22 +405,20 @@ export function renderWaveformSvg(
         `<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${padL + plotW}" y2="${yy.toFixed(1)}" stroke="${isZero ? skin.axis : skin.grid}" stroke-width="1"/>`
       );
       out.push(
-        `<text x="${padL - 10}" y="${(yy + 4).toFixed(1)}" text-anchor="end" font-size="11.5" fill="${skin.muted}">${Number(pv.toFixed(1))}</text>`
+        `<text x="${padL - 9}" y="${(yy + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="${skin.muted}">${Number(pv.toFixed(1))}</text>`
       );
     }
 
     const pLabel = lang === "zh" ? "腔内声压 (V-eq)" : "Pressure (V-eq)";
     out.push(
-      `<text x="18" y="${yAcousticTop + acousticPanelH / 2}" text-anchor="middle" font-size="12" font-weight="600" fill="${skin.ink}" transform="rotate(-90 18 ${yAcousticTop + acousticPanelH / 2})">${esc(pLabel)}</text>`
+      `<text x="16" y="${yAcousticTop + acousticPanelH / 2}" text-anchor="middle" font-size="11.5" font-weight="600" fill="${skin.ink}" transform="rotate(-90 16 ${yAcousticTop + acousticPanelH / 2})">${esc(pLabel)}</text>`
     );
 
-    // Capillary threshold line P_cap
     const yCap = yP(sim.p_cap_v);
     out.push(
-      `<line x1="${padL}" y1="${yCap.toFixed(1)}" x2="${padL + plotW}" y2="${yCap.toFixed(1)}" stroke="${skin.pCapStroke}" stroke-width="1.35" stroke-dasharray="5 3"/>`
+      `<line x1="${padL}" y1="${yCap.toFixed(1)}" x2="${padL + plotW}" y2="${yCap.toFixed(1)}" stroke="${skin.pCapStroke}" stroke-width="1.3" stroke-dasharray="5 3"/>`
     );
 
-    // Downsample p(t) and q(t) cleanly
     const stride = Math.max(1, Math.floor(sim.t_us.length / 500));
     const pPts: string[] = [];
     const qPts: string[] = [];
@@ -425,18 +447,16 @@ export function renderWaveformSvg(
       );
     }
 
-    // Proper subscript label P_cap drawn over curve with solid ground halo
     out.push(
-      `<text x="${padL + plotW - 6}" y="${Math.max(yAcousticTop + 26, yCap - 5).toFixed(1)}" text-anchor="end" font-size="11" font-weight="600" fill="${skin.pCapStroke}" stroke="${skin.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">P<tspan dy="2.5" font-size="8.5">cap</tspan><tspan dy="-2.5"> = ${sim.p_cap_v.toFixed(1)} V</tspan></text>`
+      `<text x="${padL + plotW - 6}" y="${Math.max(yAcousticTop + 24, yCap - 5).toFixed(1)}" text-anchor="end" font-size="10.5" font-weight="600" fill="${skin.pCapStroke}" stroke="${skin.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">P<tspan dy="2.5" font-size="8.5">cap</tspan><tspan dy="-2.5"> = ${sim.p_cap_v.toFixed(1)} V</tspan></text>`
     );
 
-    // Clean literal metrics line (zero raw variable underscore slugs)
     const statText =
       lang === "zh"
         ? `墨滴 ${sim.drop_vol_pl.toFixed(2)} pL · 峰值 ${sim.p_peak_v_eq.toFixed(1)} V · 余震 ${sim.residual_rms_v_eq.toFixed(2)} V RMS`
         : `Drop ${sim.drop_vol_pl.toFixed(2)} pL · Peak ${sim.p_peak_v_eq.toFixed(1)} V · Residual ${sim.residual_rms_v_eq.toFixed(2)} V RMS`;
     out.push(
-      `<text x="${padL + 2}" y="${yAcousticTop + 13}" font-size="11.5" fill="${skin.muted}" stroke="${skin.bg}" stroke-width="3" paint-order="stroke">${esc(statText)}</text>`
+      `<text x="${padL + 2}" y="${yAcousticTop + 12}" font-size="11" fill="${skin.muted}" stroke="${skin.bg}" stroke-width="3" paint-order="stroke">${esc(statText)}</text>`
     );
   }
 

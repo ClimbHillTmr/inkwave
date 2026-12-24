@@ -1,5 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type CSSProperties } from "react";
 import {
+  WAVEFORM_LAYOUT,
   renderWaveformSvg,
   type CompiledWaveform,
   type ScopeAlignment,
@@ -64,9 +65,18 @@ export function InteractiveCanvas({
   const wrapperRef = useRef<HTMLDivElement>(null);
   const [draggingSeg, setDraggingSeg] = useState<number | null>(null);
 
-  const W = 860;
-  const padL = 82;
-  const padR = 28;
+  const W = WAVEFORM_LAYOUT.defaultWidth;
+  const {
+    padL,
+    padR,
+    topHeaderH: yTrigTop,
+    triggerRowH,
+    triggerPadH,
+    drivePanelH: driveH,
+    acousticPanelH: acousticH,
+    gap,
+    bottomAxisH
+  } = WAVEFORM_LAYOUT;
   const plotW = W - padL - padR;
 
   const svgMarkup = useMemo(
@@ -83,6 +93,7 @@ export function InteractiveCanvas({
         drcErrorSegments
       }),
     [
+      W,
       compiled,
       sim,
       skin,
@@ -98,15 +109,15 @@ export function InteractiveCanvas({
 
   const maxT = Math.max(compiled.duration_us, 0.1);
   const hasShared = compiled.mode === "shared-wall" && !!compiled.sharedWall;
-  const trigRows = showTriggers ? (hasShared ? 3 : 0) + compiled.triggers.length : 0;
-  const trigH = trigRows > 0 ? trigRows * 26 + 14 : 0;
-  const yTrigTop = 44;
-  const yDriveTop = yTrigTop + (trigH > 0 ? trigH + 18 : 0);
-  const driveH = 200;
-  const acousticH = 170;
-  const yAcousticTop = yDriveTop + driveH + 18;
+  const hasTrigs = showTriggers && (hasShared || compiled.triggers.length > 0);
+  const trigRows = hasTrigs ? (hasShared ? 3 : 0) + compiled.triggers.length : 0;
+  const trigH = trigRows > 0 ? trigRows * triggerRowH + triggerPadH : 0;
+  const yDriveTop = yTrigTop + (trigH > 0 ? trigH + gap : 0);
+  const yAcousticTop = yDriveTop + driveH + gap;
+  const totalH =
+    yDriveTop + driveH + (showAcoustic ? gap + acousticH : 0) + bottomAxisH;
 
-  const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.16);
+  const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.17);
   let yMinV = Math.min(0, compiled.vMin) - vPad;
   let yMaxV = Math.max(0, compiled.vMax) + vPad;
   if (ghostOverlay) {
@@ -138,7 +149,7 @@ export function InteractiveCanvas({
     return { pLo, pHi, pSpan: Math.max(1, pHi - pLo) };
   }, [sim]);
   const yP = (p: number) =>
-    yAcousticTop + 22 + ((pBounds.pHi - p) / pBounds.pSpan) * (acousticH - 36);
+    yAcousticTop + 20 + ((pBounds.pHi - p) / pBounds.pSpan) * (acousticH - 32);
 
   const clientToTimeV = (clientX: number, clientY: number) => {
     const el = wrapperRef.current;
@@ -212,13 +223,18 @@ export function InteractiveCanvas({
     };
   }, [hoverTimeUs, compiled, sim, scopeOverlay]);
 
+  const aspectStyle = {
+    "--svg-aspect": `${(W / totalH).toFixed(5)}`
+  } as CSSProperties;
+
   return (
-    <div>
-      {/* Flush Unboxed Interactive SVG Stage with exact 1:1 overlay bounding box */}
-      <div className="px-2 pt-1.5 pb-1">
+    <div className="flex-1 min-h-0 flex flex-col">
+      {/* Container-query aspect-locked SVG stage: fills available width & height with zero clipping */}
+      <div className="flex-1 min-h-0 w-full flex items-center justify-center px-2 py-1 iw-canvas-stage">
         <div
           ref={wrapperRef}
-          className="relative w-full overflow-hidden select-none"
+          style={aspectStyle}
+          className="relative w-full iw-canvas-box overflow-hidden select-none"
           onPointerMove={handlePointerMove}
           onPointerUp={finishDrag}
           onPointerLeave={() => {
@@ -227,22 +243,22 @@ export function InteractiveCanvas({
           }}
         >
           <div
-            className="w-full [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
+            className="w-full h-full [&>svg]:w-full [&>svg]:h-full [&>svg]:block"
             dangerouslySetInnerHTML={{ __html: svgMarkup }}
           />
 
-          {/* Interactive Overlay: Synchronized Crosshair, Live Signal Dots & Draggable Nodes */}
+          {/* Interactive Overlay synced 1:1 via shared WAVEFORM_LAYOUT */}
           <svg
             className="absolute inset-0 w-full h-full pointer-events-none"
-            viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0) + 38}`}
+            viewBox={`0 0 ${W} ${totalH}`}
           >
             {hoverTimeUs !== null && readout && (
               <>
                 <line
                   x1={xOf(hoverTimeUs)}
-                  y1={44}
+                  y1={yTrigTop}
                   x2={xOf(hoverTimeUs)}
-                  y2={yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0)}
+                  y2={totalH - bottomAxisH}
                   stroke="var(--accent)"
                   strokeWidth="1"
                   strokeOpacity="0.65"
@@ -280,7 +296,7 @@ export function InteractiveCanvas({
                     key={seg.index}
                     cx={cx}
                     cy={cy}
-                    r={draggingSeg === seg.index ? 6.5 : 4.8}
+                    r={draggingSeg === seg.index ? 6.2 : 4.6}
                     fill={isErr ? "#dc2626" : "var(--surface-canvas)"}
                     stroke={isErr ? "#ffffff" : "var(--accent)"}
                     strokeWidth="2"
@@ -299,7 +315,7 @@ export function InteractiveCanvas({
               compiled.sharedWall &&
               (["activeOn", "inactive", "activeOff"] as const).map((trKey, rowIdx) => {
                 const sw = compiled.sharedWall!;
-                const ry = yTrigTop + 8 + rowIdx * 26;
+                const ry = yTrigTop + 5 + rowIdx * triggerRowH;
                 const cellW = plotW / sw.nSamples;
                 return Array.from({ length: sw.nSamples }, (_, idx) => (
                   <rect
@@ -307,7 +323,7 @@ export function InteractiveCanvas({
                     x={padL + idx * cellW}
                     y={ry}
                     width={cellW}
-                    height={24}
+                    height={triggerRowH - 2}
                     fill="transparent"
                     className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
                     onClick={(e) => {
@@ -323,10 +339,10 @@ export function InteractiveCanvas({
         </div>
       </div>
 
-      {/* Hairline Footer Readout Strip (plain sans-serif tabular-nums, >=13px, proper subscripts) */}
-      <div className="px-3.5 py-2 border-t border-[var(--line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 iw-text-sm tabular-nums">
+      {/* Hairline Footer Readout Strip */}
+      <div className="px-3.5 py-1.5 border-t border-[var(--line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 iw-text-sm tabular-nums shrink-0">
         {readout ? (
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3.5">
             <span className="font-semibold text-[var(--ink)]">t = {readout.t.toFixed(2)} µs</span>
             <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
               <span className="w-2.5 h-0.5 rounded-full bg-[var(--accent)]" />
@@ -347,21 +363,21 @@ export function InteractiveCanvas({
             )}
           </div>
         ) : (
-          <span className="text-[var(--muted)]">
+          <span className="text-[var(--muted)] truncate">
             {compiled.mode === "pwl"
               ? hasGrayscale
                 ? lang === "zh"
-                  ? "悬停画布读取同步电声游标；在上方切换 GL0 至 GL3 槽位或于左侧编辑子滴分段"
+                  ? "悬停画布读取同步电声游标；上方可切换 GL0 至 GL3 槽位"
                   : "Hover canvas for synchronized readout, or switch GL0 to GL3 above"
                 : lang === "zh"
-                  ? "直接拖拽波形拐点可调整时长与电压（按住 Shift 精细微调）"
-                  : "Drag waveform breakpoints directly to adjust duration and voltage (hold Shift for fine steps)"
+                  ? "直接拖拽波形拐点调整时长与电压（按住 Shift 精细微调）"
+                  : "Drag waveform breakpoints to adjust duration and voltage (hold Shift for fine steps)"
               : lang === "zh"
                 ? "直接点击画布上方 b1/b2/b0 开关轨或左侧比特矩阵切换 0/1"
                 : "Click b1/b2/b0 switch tracks above or use the left bit matrix to toggle 0 and 1"}
           </span>
         )}
-        <span className="text-[var(--muted)]">
+        <span className="text-[var(--muted)] shrink-0">
           {compiled.mode === "pwl" ? "PWL" : "Shared-wall"} · {compiled.duration_us.toFixed(2)} µs
         </span>
       </div>

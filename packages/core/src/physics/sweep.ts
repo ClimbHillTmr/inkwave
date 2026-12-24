@@ -15,13 +15,21 @@ function cloneWithParams(
   const next: InkWaveDocument = structuredClone(doc);
   if (next.mode === "pwl" && next.pwl) {
     const base = next.pwl.baseline_v ?? 0;
-    next.pwl.segments = next.pwl.segments.map((seg) => {
-      const copy = { ...seg, to_v: base + (seg.to_v - base) * voltageScale };
-      if (copy.phase === "dwell" && typeof copy.dur_us === "number") {
-        copy.dur_us = timingValue;
-      }
-      return copy;
-    });
+    const mapSegs = (segs: typeof next.pwl.segments) =>
+      segs.map((seg) => {
+        const copy = { ...seg, to_v: base + (seg.to_v - base) * voltageScale };
+        if (copy.phase === "dwell" && typeof copy.dur_us === "number") {
+          copy.dur_us = timingValue;
+        }
+        return copy;
+      });
+    next.pwl.segments = mapSegs(next.pwl.segments);
+    if (next.grayscale?.slots) {
+      next.grayscale.slots = next.grayscale.slots.map((slot) => ({
+        ...slot,
+        segments: slot.segments ? mapSegs(slot.segments) : slot.segments
+      }));
+    }
   } else if (next.mode === "shared-wall" && next.sharedWall) {
     next.sharedWall.drive_v = next.sharedWall.drive_v * voltageScale;
     next.sharedWall.sclk_ns = timingValue;

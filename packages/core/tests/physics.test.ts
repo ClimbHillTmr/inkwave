@@ -52,4 +52,15 @@ describe("physics engines", () => {
     expect(cal.modelRmse_pl).toBeLessThan(cal.linearBaselineRmse_pl);
     expect(cal.improvementFactor).toBeGreaterThan(1.5);
   });
+
+  it("sweeps and calibrates cleanly even when active document uses multi-drop grayscale slots", () => {
+    const gsDoc = parseInkWaveJson5(BUILTIN_PRESETS[2].json5).doc!;
+    const sweep = runParameterSweep1D(gsDoc, gsDoc.physics, "timing", 0.6, 4.0, 12);
+    const vols = sweep.map((s) => s.drop_vol_pl);
+    expect(Math.max(...vols) - Math.min(...vols)).toBeGreaterThan(0.5);
+
+    const pts = parseCalibrationCsv(SYNTHETIC_CALIBRATION_CSV);
+    const cal = calibratePhysicsModel(gsDoc, pts, "bogy-talke-1d");
+    expect(cal.modelRmse_pl).toBeLessThan(cal.linearBaselineRmse_pl);
+  });
 });

@@ -116,11 +116,11 @@ export function CodeEditorPane({ value, onChange, errors, theme }: Props) {
   }, [value]);
 
   return (
-    <div className="flex flex-col h-full min-h-[380px]">
-      <div ref={containerRef} className="flex-1 overflow-auto" />
+    <div className="flex flex-col h-full min-h-0">
+      <div ref={containerRef} className="flex-1 min-h-0 overflow-auto" />
       {errors.length > 0 && (
         <div
-          className="px-3.5 py-2.5 border-t border-[var(--line)] iw-text-sm font-mono-code"
+          className="px-3.5 py-2 border-t border-[var(--line)] iw-text-sm font-mono-code shrink-0"
           style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
         >
           {errors.map((e, i) => (

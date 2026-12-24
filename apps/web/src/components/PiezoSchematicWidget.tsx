@@ -21,9 +21,9 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
   const pScale = Math.max(sim.p_cap_v * 1.4, Math.abs(sim.p_peak_v_eq), 10);
   const pNorm = Math.max(-1, Math.min(1, pNow / pScale));
 
-  const bend = vNorm * 9.5; // >0 bends outward (draw), <0 bends inward (push)
+  const bend = vNorm * 8.2;
   const isEjecting = qNow > 0.2;
-  const meniscusDx = isEjecting ? 15 : Math.max(-7, Math.min(9, pNorm * 10));
+  const meniscusDx = isEjecting ? 14 : Math.max(-6, Math.min(8, pNorm * 9));
   const dropProgress = isEjecting ? Math.min(1, qNow / Math.max(0.5, sim.q_peak_proxy)) : 0;
 
   const chamberFill =
@@ -50,8 +50,8 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
           : "Quiescent";
 
   return (
-    <div className="iw-card px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div className="space-y-2.5 min-w-0">
+    <div className="iw-card px-3.5 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+      <div className="space-y-1.5 min-w-0">
         <div className="flex flex-wrap items-baseline gap-2">
           <h3 className="m-0 font-semibold iw-text-body text-[var(--ink)]">
             {lang === "zh" ? "压电微腔与弯月面实时剖面" : "Piezo chamber & meniscus cutaway"}
@@ -59,30 +59,30 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
           <span className="iw-text-sm text-[var(--muted)]">· {stateLabel}</span>
         </div>
 
-        <div className="flex flex-wrap gap-5 iw-text-sm tabular-nums">
-          <div>
-            <div className="text-[var(--muted)]">{lang === "zh" ? "采样时刻" : "Sample time"}</div>
-            <div className="font-semibold text-[var(--ink)]">{tQuery.toFixed(2)} µs</div>
-          </div>
-          <div>
-            <div className="text-[var(--muted)]">{lang === "zh" ? "驱动电压" : "Drive voltage"}</div>
-            <div className="font-semibold text-[var(--accent)]">{vNow.toFixed(1)} V</div>
-          </div>
-          <div>
-            <div className="text-[var(--muted)]">{lang === "zh" ? "腔内声压" : "Cavity pressure"}</div>
-            <div className="font-semibold text-[var(--pressure-accent)]">
+        <div className="flex flex-wrap gap-4 iw-text-sm tabular-nums">
+          <span>
+            <span className="text-[var(--muted)]">{lang === "zh" ? "时刻 " : "Time "}</span>
+            <strong className="font-semibold text-[var(--ink)]">{tQuery.toFixed(2)} µs</strong>
+          </span>
+          <span>
+            <span className="text-[var(--muted)]">{lang === "zh" ? "电压 " : "Drive "}</span>
+            <strong className="font-semibold text-[var(--accent)]">{vNow.toFixed(1)} V</strong>
+          </span>
+          <span>
+            <span className="text-[var(--muted)]">{lang === "zh" ? "声压 " : "Pressure "}</span>
+            <strong className="font-semibold text-[var(--pressure-accent)]">
               {pNow >= 0 ? "+" : ""}
               {pNow.toFixed(1)} V-eq
-            </div>
-          </div>
+            </strong>
+          </span>
         </div>
       </div>
 
-      {/* Unboxed Subtractive Hardware Cutaway with Leader-Dots & Sentence-Case Labels */}
+      {/* Compact Unboxed Subtractive Hardware Cutaway */}
       <svg
-        width="312"
-        height="104"
-        viewBox="0 0 312 104"
+        width="284"
+        height="82"
+        viewBox="0 0 284 82"
         className="shrink-0"
         aria-label={lang === "zh" ? "压电腔壁剖面图" : "Piezo printhead cutaway"}
       >
@@ -94,22 +94,22 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
 
         {/* Supply manifold inlet */}
         <path
-          d="M 18 40 L 46 40 L 46 68 L 18 68"
+          d="M 16 33 L 42 33 L 42 57 L 16 57"
           fill={chamberFill}
           stroke="var(--line-strong)"
           strokeWidth="1.2"
         />
 
-        {/* Top & Bottom PZT Actuator Stack (bends dynamically with V) */}
+        {/* Top & Bottom PZT Actuator Stack */}
         <path
-          d={`M 50 24 Q 112 ${24 - bend} 174 24 L 174 17 Q 112 ${17 - bend} 50 17 Z`}
+          d={`M 46 21 Q 104 ${21 - bend} 162 21 L 162 15 Q 104 ${15 - bend} 46 15 Z`}
           fill="var(--accent)"
           fillOpacity={0.22 + Math.abs(vNorm) * 0.42}
           stroke="var(--accent)"
           strokeWidth="1.2"
         />
         <path
-          d={`M 50 84 Q 112 ${84 + bend} 174 84 L 174 91 Q 112 ${91 + bend} 50 91 Z`}
+          d={`M 46 69 Q 104 ${69 + bend} 162 69 L 162 75 Q 104 ${75 + bend} 46 75 Z`}
           fill="var(--accent)"
           fillOpacity={0.22 + Math.abs(vNorm) * 0.42}
           stroke="var(--accent)"
@@ -118,17 +118,17 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
 
         {/* Ink Acoustic Cavity */}
         <path
-          d={`M 46 26 Q 112 ${26 - bend} 178 26 L 200 42 L 200 66 L 178 82 Q 112 ${82 + bend} 46 82 Z`}
+          d={`M 42 23 Q 104 ${23 - bend} 166 23 L 186 36 L 186 54 L 166 67 Q 104 ${67 + bend} 42 67 Z`}
           fill={chamberFill}
           stroke="var(--ink-secondary)"
-          strokeWidth="1.5"
+          strokeWidth="1.4"
         />
 
-        {/* Spatial Acoustic Pressure Wavefronts inside Cavity */}
+        {/* Spatial Acoustic Pressure Wavefronts */}
         {Math.abs(pNorm) > 0.1 && (
           <>
             <path
-              d="M 126 36 Q 135 54 126 72"
+              d="M 118 31 Q 126 45 118 59"
               fill="none"
               stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
               strokeWidth="1.3"
@@ -136,14 +136,14 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
               strokeDasharray="2.5 2.5"
             />
             <path
-              d="M 148 33 Q 158 54 148 75"
+              d="M 138 29 Q 147 45 138 61"
               fill="none"
               stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
               strokeWidth="1.5"
               strokeOpacity="0.8"
             />
             <path
-              d="M 170 36 Q 178 54 170 72"
+              d="M 158 31 Q 165 45 158 59"
               fill="none"
               stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
               strokeWidth="1.5"
@@ -152,24 +152,24 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
           </>
         )}
 
-        {/* Silicon Nozzle Plate Cross-Section */}
-        <rect x="200" y="20" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
-        <rect x="200" y="64" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
+        {/* Silicon Nozzle Plate */}
+        <rect x="186" y="18" width="16" height="19" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
+        <rect x="186" y="53" width="16" height="19" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
 
         {/* Tapered Nozzle Orifice */}
         <path
-          d="M 200 44 L 218 47 L 218 61 L 200 64 Z"
+          d="M 186 37 L 202 39.5 L 202 50.5 L 186 53 Z"
           fill={chamberFill}
           stroke="var(--ink-secondary)"
-          strokeWidth="1.4"
+          strokeWidth="1.3"
         />
 
         {/* Dynamic Capillary Meniscus */}
         <path
-          d={`M 218 47 Q ${218 + meniscusDx} 54 218 61`}
+          d={`M 202 39.5 Q ${202 + meniscusDx} 45 202 50.5`}
           fill="none"
           stroke={isEjecting ? "var(--outflow-accent)" : "var(--signal-stroke)"}
-          strokeWidth="2.2"
+          strokeWidth="2.1"
           strokeLinecap="round"
         />
 
@@ -177,37 +177,37 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
         {isEjecting && (
           <>
             <line
-              x1="224"
-              y1="54"
-              x2={240 + dropProgress * 14}
-              y2="54"
+              x1="208"
+              y1="45"
+              x2={222 + dropProgress * 12}
+              y2="45"
               stroke="var(--outflow-accent)"
-              strokeWidth={Math.max(1.2, 2.8 - dropProgress * 1.3)}
+              strokeWidth={Math.max(1.2, 2.6 - dropProgress * 1.2)}
               strokeLinecap="round"
               opacity="0.85"
             />
             <circle
-              cx={252 + dropProgress * 22}
-              cy="54"
-              r={3.6 + dropProgress * 2.2}
+              cx={233 + dropProgress * 20}
+              cy="45"
+              r={3.4 + dropProgress * 2}
               fill="var(--outflow-accent)"
             />
           </>
         )}
 
-        {/* Leader-dots & sentence-case callouts (demolab research-visuals cutaway style) */}
-        <circle cx="30" cy="40" r="1.8" fill="var(--muted)" />
-        <line x1="30" y1="40" x2="30" y2="14" stroke="var(--line-strong)" strokeWidth="1" />
-        <text x="30" y="10" textAnchor="middle" fontSize="10.5" fill="var(--muted)">
+        {/* Leader-dots & sentence-case callouts */}
+        <circle cx="28" cy="33" r="1.7" fill="var(--muted)" />
+        <line x1="28" y1="33" x2="28" y2="12" stroke="var(--line-strong)" strokeWidth="1" />
+        <text x="28" y="9" textAnchor="middle" fontSize="10" fill="var(--muted)">
           {lang === "zh" ? "供墨歧管" : "Manifold"}
         </text>
 
-        <circle cx="112" cy={17 - bend} r="1.8" fill="var(--accent)" />
+        <circle cx="104" cy={15 - bend} r="1.7" fill="var(--accent)" />
         <text
-          x="112"
-          y={Math.max(10, 11 - bend * 0.45)}
+          x="104"
+          y={Math.max(9, 10 - bend * 0.4)}
           textAnchor="middle"
-          fontSize="10.5"
+          fontSize="10"
           fontWeight="500"
           fill="var(--ink-secondary)"
           stroke="var(--surface)"
@@ -217,9 +217,9 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
           {lang === "zh" ? "PZT 压电层" : "PZT actuator"}
         </text>
 
-        <circle cx="218" cy="47" r="1.8" fill="var(--muted)" />
-        <line x1="218" y1="47" x2="246" y2="18" stroke="var(--line-strong)" strokeWidth="1" />
-        <text x="249" y="15" textAnchor="start" fontSize="10.5" fill="var(--muted)">
+        <circle cx="202" cy="39.5" r="1.7" fill="var(--muted)" />
+        <line x1="202" y1="39.5" x2="226" y2="14" stroke="var(--line-strong)" strokeWidth="1" />
+        <text x="229" y="13" textAnchor="start" fontSize="10" fill="var(--muted)">
           {lang === "zh" ? "弯月面" : "Meniscus"}
         </text>
       </svg>

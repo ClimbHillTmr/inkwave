@@ -43,6 +43,7 @@ function sampleColormap(norm: number, mode: "vol" | "rms"): [number, number, num
 export function SweepPanel({ doc, physics, lang }: Props) {
   const t = DICT[lang];
   const isShared = doc.mode === "shared-wall";
+  const timeUnit = isShared ? "ns" : "µs";
   const [timingMin, setTimingMin] = useState(isShared ? 150 : 0.6);
   const [timingMax, setTimingMax] = useState(isShared ? 280 : 4.4);
   const [voltMin, setVoltMin] = useState(0.7);
@@ -210,159 +211,170 @@ export function SweepPanel({ doc, physics, lang }: Props) {
       : "linear-gradient(90deg, rgb(22,34,48), rgb(66,74,114), rgb(166,76,112), rgb(232,124,68), rgb(251,211,102))";
 
   return (
-    <div className="space-y-4">
-      <div className="iw-card p-4 flex flex-wrap items-end gap-3 iw-text-sm tabular-nums">
-        <label className="space-y-1">
-          <div className="text-[var(--muted)]">
-            {isShared
-              ? lang === "zh" ? "SClk 最小 (ns)" : "SClk min (ns)"
-              : lang === "zh" ? "驻留最小 (µs)" : "Dwell min (µs)"}
-          </div>
-          <input
-            type="number"
-            className="iw-input w-24 tabular-nums"
-            value={timingMin}
-            onChange={(e) => setTimingMin(Number(e.target.value))}
-          />
-        </label>
-        <label className="space-y-1">
-          <div className="text-[var(--muted)]">
-            {isShared
-              ? lang === "zh" ? "SClk 最大 (ns)" : "SClk max (ns)"
-              : lang === "zh" ? "驻留最大 (µs)" : "Dwell max (µs)"}
-          </div>
-          <input
-            type="number"
-            className="iw-input w-24 tabular-nums"
-            value={timingMax}
-            onChange={(e) => setTimingMax(Number(e.target.value))}
-          />
-        </label>
-        <label className="space-y-1">
-          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率下限" : "Voltage scale min"}</div>
-          <input
-            type="number"
-            step="0.05"
-            className="iw-input w-24 tabular-nums"
-            value={voltMin}
-            onChange={(e) => setVoltMin(Number(e.target.value))}
-          />
-        </label>
-        <label className="space-y-1">
-          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率上限" : "Voltage scale max"}</div>
-          <input
-            type="number"
-            step="0.05"
-            className="iw-input w-24 tabular-nums"
-            value={voltMax}
-            onChange={(e) => setVoltMax(Number(e.target.value))}
-          />
-        </label>
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+      {/* Compact Single-Row Control Strip */}
+      <div className="iw-card px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 iw-text-sm tabular-nums shrink-0">
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5">
+            <span className="text-[var(--muted)]">
+              {isShared
+                ? lang === "zh" ? "SClk 范围 (ns)" : "SClk (ns)"
+                : lang === "zh" ? "驻留范围 (µs)" : "Dwell (µs)"}
+            </span>
+            <input
+              type="number"
+              className="iw-input w-18 tabular-nums"
+              value={timingMin}
+              onChange={(e) => setTimingMin(Number(e.target.value))}
+            />
+            <span className="text-[var(--muted)]">{lang === "zh" ? "至" : "to"}</span>
+            <input
+              type="number"
+              className="iw-input w-18 tabular-nums"
+              value={timingMax}
+              onChange={(e) => setTimingMax(Number(e.target.value))}
+            />
+          </label>
 
-        <div className="iw-segmented">
-          <button
-            className="iw-seg-btn"
-            data-active={metric === "vol"}
-            onClick={() => setMetric("vol")}
-          >
-            {t.heatmapMetricVol}
-          </button>
-          <button
-            className="iw-seg-btn"
-            data-active={metric === "rms"}
-            onClick={() => setMetric("rms")}
-          >
-            {t.heatmapMetricRms}
-          </button>
+          <label className="inline-flex items-center gap-1.5">
+            <span className="text-[var(--muted)]">
+              {lang === "zh" ? "电压倍率" : "Voltage scale"}
+            </span>
+            <input
+              type="number"
+              step="0.05"
+              className="iw-input w-18 tabular-nums"
+              value={voltMin}
+              onChange={(e) => setVoltMin(Number(e.target.value))}
+            />
+            <span className="text-[var(--muted)]">{lang === "zh" ? "至" : "to"}</span>
+            <input
+              type="number"
+              step="0.05"
+              className="iw-input w-18 tabular-nums"
+              value={voltMax}
+              onChange={(e) => setVoltMax(Number(e.target.value))}
+            />
+          </label>
         </div>
 
-        <button className="iw-btn iw-btn-primary" onClick={runSweep} disabled={running}>
-          {running ? t.sweepRunning : t.sweepRun}
-        </button>
-        {err && <span className="text-[var(--danger)]">{err}</span>}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="iw-segmented">
+            <button
+              className="iw-seg-btn"
+              data-active={metric === "vol"}
+              onClick={() => setMetric("vol")}
+            >
+              {t.heatmapMetricVol}
+            </button>
+            <button
+              className="iw-seg-btn"
+              data-active={metric === "rms"}
+              onClick={() => setMetric("rms")}
+            >
+              {t.heatmapMetricRms}
+            </button>
+          </div>
+
+          <button className="iw-btn iw-btn-primary" onClick={runSweep} disabled={running}>
+            {running ? t.sweepRunning : t.sweepRun}
+          </button>
+          {err && <span className="text-[var(--danger)]">{err}</span>}
+        </div>
       </div>
 
       {sweep1D && sweep2D && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Unboxed Subtractive 1D Resonance Slice (zero inner rect box, zero gradient) */}
-          <div className="iw-card p-4 space-y-2">
-            <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
-              {lang === "zh"
-                ? `一维谐振切片：${sweep2D.xLabel}`
-                : `1D resonance slice by ${sweep2D.xLabel}`}
-            </h3>
-            <svg viewBox="0 0 420 222" className="w-full h-auto tabular-nums">
-              {(() => {
-                const xs = sweep1D.map((p) => p.paramValue);
-                const ys = sweep1D.map((p) => (metric === "vol" ? p.drop_vol_pl : p.residual_rms_v_eq));
-                const x0 = Math.min(...xs);
-                const x1 = Math.max(...xs);
-                const y1 = Math.max(0.5, ...ys) * 1.15;
-                const px = (x: number) => 48 + ((x - x0) / Math.max(1e-6, x1 - x0)) * 356;
-                const py = (y: number) => 186 - (y / y1) * 168;
-                const d = ys
-                  .map((val, i) => `${i === 0 ? "M" : "L"} ${px(xs[i]).toFixed(1)} ${py(val).toFixed(1)}`)
-                  .join(" ");
-                let peakIdx = 0;
-                for (let i = 1; i < ys.length; i++) {
-                  if (ys[i] > ys[peakIdx]) peakIdx = i;
-                }
-                const peakX = px(xs[peakIdx]);
-                const peakY = py(ys[peakIdx]);
-                const unit = metric === "vol" ? "pL" : "V";
-                return (
-                  <>
-                    {[0.25, 0.5, 0.75, 1].map((frac) => (
-                      <line
-                        key={frac}
-                        x1="48"
-                        y1={186 - frac * 168}
-                        x2="404"
-                        y2={186 - frac * 168}
-                        stroke="var(--line)"
-                        strokeWidth="1"
-                      />
-                    ))}
-                    <line x1="48" y1="186" x2="404" y2="186" stroke="var(--line-strong)" strokeWidth="1" />
-                    <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.25" strokeLinejoin="round" />
-                    <circle cx={peakX} cy={peakY} r="4" fill="var(--outflow-accent)" stroke="var(--surface)" strokeWidth="1.6" />
-                    <text
-                      x={Math.min(358, Math.max(92, peakX))}
-                      y={Math.max(28, peakY - 9)}
-                      textAnchor="middle"
-                      fontSize="11"
-                      fontWeight="600"
-                      fill="var(--ink)"
-                      stroke="var(--surface)"
-                      strokeWidth="3.5"
-                      paintOrder="stroke"
-                    >
-                      Peak {ys[peakIdx].toFixed(2)} {unit} at {xs[peakIdx].toFixed(2)}
-                    </text>
-                    <text x="48" y="206" fontSize="11" fill="var(--muted)">
-                      {x0.toFixed(1)}
-                    </text>
-                    <text x="226" y="206" textAnchor="middle" fontSize="11" fill="var(--muted)">
-                      {((x0 + x1) / 2).toFixed(1)}
-                    </text>
-                    <text x="404" y="206" textAnchor="end" fontSize="11" fill="var(--muted)">
-                      {x1.toFixed(1)}
-                    </text>
-                    <text x="40" y="22" textAnchor="end" fontSize="11" fill="var(--muted)">
-                      {y1.toFixed(1)}
-                    </text>
-                    <text x="40" y="190" textAnchor="end" fontSize="11" fill="var(--muted)">
-                      0
-                    </text>
-                  </>
-                );
-              })()}
-            </svg>
+        <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
+          {/* Unboxed Subtractive 1D Resonance Slice */}
+          <div className="iw-card p-3.5 flex flex-col min-h-0">
+            <div className="flex items-baseline justify-between shrink-0 mb-1">
+              <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
+                {lang === "zh"
+                  ? `一维谐振切片：${sweep2D.xLabel}`
+                  : `1D resonance slice by ${sweep2D.xLabel}`}
+              </h3>
+              <span className="iw-text-sm text-[var(--muted)]">
+                {metric === "vol" ? t.heatmapMetricVol : t.heatmapMetricRms}
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 flex items-center justify-center">
+              <svg viewBox="0 0 460 245" className="w-full h-full max-h-full tabular-nums">
+                {(() => {
+                  const xs = sweep1D.map((p) => p.paramValue);
+                  const ys = sweep1D.map((p) => (metric === "vol" ? p.drop_vol_pl : p.residual_rms_v_eq));
+                  const x0 = Math.min(...xs);
+                  const x1 = Math.max(...xs);
+                  const y1 = Math.max(0.5, ...ys) * 1.15;
+                  const px = (x: number) => 48 + ((x - x0) / Math.max(1e-6, x1 - x0)) * 392;
+                  const py = (y: number) => 204 - (y / y1) * 182;
+                  const d = ys
+                    .map((val, i) => `${i === 0 ? "M" : "L"} ${px(xs[i]).toFixed(1)} ${py(val).toFixed(1)}`)
+                    .join(" ");
+                  let peakIdx = 0;
+                  for (let i = 1; i < ys.length; i++) {
+                    if (ys[i] > ys[peakIdx]) peakIdx = i;
+                  }
+                  const peakX = px(xs[peakIdx]);
+                  const peakY = py(ys[peakIdx]);
+                  const unit = metric === "vol" ? "pL" : "V";
+                  return (
+                    <>
+                      {[0.25, 0.5, 0.75, 1].map((frac) => (
+                        <line
+                          key={frac}
+                          x1="48"
+                          y1={204 - frac * 182}
+                          x2="440"
+                          y2={204 - frac * 182}
+                          stroke="var(--line)"
+                          strokeWidth="1"
+                        />
+                      ))}
+                      <line x1="48" y1="204" x2="440" y2="204" stroke="var(--line-strong)" strokeWidth="1" />
+                      <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.25" strokeLinejoin="round" />
+                      <circle cx={peakX} cy={peakY} r="4.2" fill="var(--outflow-accent)" stroke="var(--surface)" strokeWidth="1.6" />
+                      <text
+                        x={Math.min(378, Math.max(106, peakX))}
+                        y={Math.max(28, peakY - 9)}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight="600"
+                        fill="var(--ink)"
+                        stroke="var(--surface)"
+                        strokeWidth="3.5"
+                        paintOrder="stroke"
+                      >
+                        Peak {ys[peakIdx].toFixed(2)} {unit} at {xs[peakIdx].toFixed(2)} {timeUnit}
+                      </text>
+                      <text x="48" y="224" fontSize="11" fill="var(--muted)">
+                        {x0.toFixed(1)}
+                      </text>
+                      <text x="244" y="224" textAnchor="middle" fontSize="11" fill="var(--muted)">
+                        {((x0 + x1) / 2).toFixed(1)}
+                      </text>
+                      <text x="440" y="224" textAnchor="end" fontSize="11" fill="var(--muted)">
+                        {x1.toFixed(1)}
+                      </text>
+                      <text x="244" y="240" textAnchor="middle" fontSize="11" fill="var(--muted)">
+                        {sweep2D.xLabel}
+                      </text>
+                      <text x="40" y="26" textAnchor="end" fontSize="11" fill="var(--muted)">
+                        {y1.toFixed(1)}
+                      </text>
+                      <text x="40" y="208" textAnchor="end" fontSize="11" fill="var(--muted)">
+                        0
+                      </text>
+                    </>
+                  );
+                })()}
+              </svg>
+            </div>
           </div>
 
           {/* 2D Parameter Heatmap */}
-          <div className="iw-card p-4 space-y-2.5 tabular-nums">
-            <div className="flex justify-between items-baseline">
+          <div className="iw-card p-3.5 flex flex-col min-h-0 tabular-nums">
+            <div className="flex justify-between items-baseline shrink-0 mb-2">
               <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
                 {lang === "zh"
                   ? `二维参数热图：${sweep2D.xLabel} × ${sweep2D.yLabel}`
@@ -373,22 +385,22 @@ export function SweepPanel({ doc, physics, lang }: Props) {
               </span>
             </div>
 
-            <div className="flex items-stretch gap-2.5">
-              <div className="flex flex-col justify-between iw-text-sm text-[var(--muted)] py-0.5 text-right w-11">
+            <div className="flex-1 min-h-[180px] flex items-stretch gap-2.5">
+              <div className="flex flex-col justify-between iw-text-sm text-[var(--muted)] py-0.5 text-right w-11 shrink-0">
                 <span>{sweep2D.yValues[sweep2D.yValues.length - 1].toFixed(2)}×</span>
                 <span>{((sweep2D.yValues[0] + sweep2D.yValues[sweep2D.yValues.length - 1]) / 2).toFixed(2)}×</span>
                 <span>{sweep2D.yValues[0].toFixed(2)}×</span>
               </div>
-              <div className="flex-1 space-y-1">
+              <div className="flex-1 min-h-0 flex flex-col gap-1">
                 <canvas
                   ref={canvasRef}
-                  width={360}
-                  height={180}
+                  width={420}
+                  height={220}
                   onMouseMove={handleCanvasHover}
                   onMouseLeave={() => setHoverCell(null)}
-                  className="w-full h-44 rounded-sm cursor-crosshair block"
+                  className="w-full flex-1 min-h-0 rounded-sm cursor-crosshair block"
                 />
-                <div className="flex justify-between iw-text-sm text-[var(--muted)]">
+                <div className="flex justify-between iw-text-sm text-[var(--muted)] shrink-0">
                   <span>{sweep2D.xValues[0].toFixed(1)}</span>
                   <span>{((sweep2D.xValues[0] + sweep2D.xValues[sweep2D.xValues.length - 1]) / 2).toFixed(1)}</span>
                   <span>{sweep2D.xValues[sweep2D.xValues.length - 1].toFixed(1)}</span>
@@ -396,7 +408,7 @@ export function SweepPanel({ doc, physics, lang }: Props) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 iw-text-sm text-[var(--muted)] pt-1">
+            <div className="flex flex-wrap items-center justify-between gap-2 iw-text-sm text-[var(--muted)] pt-2 mt-2 border-t border-[var(--line)] shrink-0">
               <div className="flex items-center gap-2">
                 <span>{gridRange.min.toFixed(2)}</span>
                 <div
@@ -405,11 +417,13 @@ export function SweepPanel({ doc, physics, lang }: Props) {
                 />
                 <span>{gridRange.max.toFixed(2)}</span>
               </div>
-              {hoverCell && (
-                <span className="text-[var(--ink)] font-medium">
-                  {hoverCell.x.toFixed(1)}, {hoverCell.y.toFixed(2)}×: {hoverCell.vol.toFixed(2)} pL · {hoverCell.rms.toFixed(2)} V RMS
-                </span>
-              )}
+              <span className="text-[var(--ink)] font-medium">
+                {hoverCell
+                  ? `${hoverCell.x.toFixed(1)} ${timeUnit}, ${hoverCell.y.toFixed(2)}×: ${hoverCell.vol.toFixed(2)} pL · ${hoverCell.rms.toFixed(2)} V RMS`
+                  : lang === "zh"
+                    ? "悬停热图读取精确体积与余震"
+                    : "Hover map to inspect cell values"}
+              </span>
             </div>
           </div>
         </div>

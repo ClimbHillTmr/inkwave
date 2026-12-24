@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { CodeEditorPane } from "./components/CodeEditorPane.js";
 import { CalibrationPanel } from "./components/CalibrationPanel.js";
-import { DrcPanel } from "./components/DrcPanel.js";
+import { DrcIssuesCard, DrcMetricsStrip } from "./components/DrcPanel.js";
 import { ExportModal } from "./components/ExportModal.js";
 import { InteractiveCanvas } from "./components/InteractiveCanvas.js";
 import { ParamFormPane } from "./components/ParamFormPane.js";
@@ -301,21 +301,25 @@ export function App() {
   };
 
   const hasGrayscale = Boolean(activeDoc.grayscale && activeDoc.grayscale.levels.length > 0);
-  const stageBg =
-    effectiveSkin === "dark-slides" ? "#0B0D11" : "#FFFFFF";
+  const stageBg = effectiveSkin === "dark-slides" ? "#0B0D11" : "#FFFFFF";
+  const navTabs = [
+    { id: "workbench", label: t.tabWorkbench },
+    { id: "sweep", label: t.tabSweep },
+    { id: "calibrate", label: t.tabCalibrate }
+  ] as const;
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Single-line desktop navigation with clear brand wordmark hierarchy */}
+    <div className="min-h-screen iw-viewport-shell flex flex-col">
+      {/* Single-line Desktop Navigation (Brand Wordmark + Primary View Tabs + Actions) */}
       <header
-        className="sticky top-0 z-30 border-b border-[var(--line)] backdrop-blur-md"
+        className="sticky top-0 z-30 border-b border-[var(--line)] backdrop-blur-md shrink-0"
         style={{ background: "var(--header-bg)" }}
       >
-        <div className="max-w-[1400px] mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2 sm:gap-3">
-          <div className="flex items-center gap-3 min-w-0 shrink-0">
+        <div className="max-w-[1520px] mx-auto px-3 sm:px-4 h-12 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-3 sm:gap-5 min-w-0 shrink-0">
             <div className="flex items-center gap-2 shrink-0">
               <span className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--accent)] text-[var(--accent-ink)]">
-                <Activity size={16} strokeWidth={2.2} />
+                <Activity size={15} strokeWidth={2.3} />
               </span>
               <strong
                 className="text-[19px] sm:text-[20px] font-bold text-[var(--ink)]"
@@ -324,14 +328,25 @@ export function App() {
                 InkWave
               </strong>
             </div>
-            <span className="hidden lg:inline-block pl-3 border-l border-[var(--line)] iw-text-sm text-[var(--muted)] truncate">
-              {t.tagline}
-            </span>
+
+            {/* Primary View Tabs inline on desktop (gemini-frontend-design single-line nav) */}
+            <nav className="hidden lg:flex items-center gap-5 pl-4 border-l border-[var(--line)]">
+              {navTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  onClick={() => setMainTab(tab.id)}
+                  data-active={mainTab === tab.id}
+                  className="iw-nav-tab"
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
           </div>
 
           <div className="flex items-center gap-1.5 min-w-0 justify-end">
             <select
-              className="iw-input w-[112px] sm:w-auto sm:max-w-[240px] truncate"
+              className="iw-input w-[112px] sm:w-auto sm:max-w-[235px] truncate"
               aria-label={t.presets}
               onChange={(e) => loadPreset(e.target.value)}
               defaultValue={BUILTIN_PRESETS[0].id}
@@ -380,86 +395,84 @@ export function App() {
             </button>
           </div>
         </div>
+
+        {/* Mobile/Tablet View Switcher (< 1024px only) */}
+        <nav className="lg:hidden border-t border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
+          <div className="px-3 sm:px-4 flex items-center gap-5 whitespace-nowrap">
+            {navTabs.map((tab) => (
+              <button
+                key={tab.id}
+                onClick={() => setMainTab(tab.id)}
+                data-active={mainTab === tab.id}
+                className="iw-nav-tab !h-10"
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </nav>
       </header>
 
-      {/* Main Navigation Tabs */}
-      <nav className="border-b border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
-        <div className="max-w-[1400px] mx-auto px-3 sm:px-4 flex items-center gap-5 sm:gap-6 whitespace-nowrap">
-          {(
-            [
-              { id: "workbench", label: t.tabWorkbench },
-              { id: "sweep", label: t.tabSweep },
-              { id: "calibrate", label: t.tabCalibrate }
-            ] as const
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setMainTab(tab.id)}
-              data-active={mainTab === tab.id}
-              className="iw-tab"
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </nav>
-
-      {/* Main Workspace */}
-      <main className="flex-1 max-w-[1400px] w-full mx-auto p-4">
+      {/* Single-Viewport Main Workspace */}
+      <main className="flex-1 min-h-0 max-w-[1520px] w-full mx-auto px-3 sm:px-4 py-2.5 flex flex-col">
         {mainTab === "workbench" && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Left Pane: Single flat surface with hairline header (zero nested cards) */}
-            <section className="lg:col-span-5 iw-card overflow-hidden">
-              <div className="px-3.5 py-2.5 flex items-center justify-between border-b border-[var(--line)]">
-                <div className="iw-segmented">
-                  <button
-                    className="iw-seg-btn"
-                    data-active={leftTab === "code"}
-                    onClick={() => setLeftTab("code")}
-                  >
-                    {t.codeTab}
-                  </button>
-                  <button
-                    className="iw-seg-btn"
-                    data-active={leftTab === "form"}
-                    onClick={() => setLeftTab("form")}
-                  >
-                    <SlidersHorizontal size={13} />
-                    {t.formTab}
-                  </button>
+          <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
+            {/* Left Column: Editor/Parameters + Bottom-Aligned DRC Verification */}
+            <section className="lg:col-span-5 flex flex-col min-h-0 gap-2.5">
+              <div className="flex-1 min-h-[380px] lg:min-h-0 iw-card overflow-hidden flex flex-col">
+                <div className="px-3 py-1.5 flex items-center justify-between border-b border-[var(--line)] shrink-0">
+                  <div className="iw-segmented">
+                    <button
+                      className="iw-seg-btn"
+                      data-active={leftTab === "code"}
+                      onClick={() => setLeftTab("code")}
+                    >
+                      {t.codeTab}
+                    </button>
+                    <button
+                      className="iw-seg-btn"
+                      data-active={leftTab === "form"}
+                      onClick={() => setLeftTab("form")}
+                    >
+                      <SlidersHorizontal size={13} />
+                      {t.formTab}
+                    </button>
+                  </div>
+                  <span className="iw-text-sm text-[var(--muted)]">
+                    {activeDoc.mode === "shared-wall" ? "Shared-wall" : "PWL"}
+                  </span>
                 </div>
-                <span className="iw-text-sm text-[var(--muted)]">
-                  {activeDoc.mode === "shared-wall" ? "Shared-wall" : "PWL"}
-                </span>
+
+                <div className="flex-1 min-h-0">
+                  {leftTab === "code" ? (
+                    <CodeEditorPane
+                      value={rawText}
+                      onChange={commitText}
+                      errors={parsed.errors}
+                      theme={theme}
+                    />
+                  ) : (
+                    <ParamFormPane
+                      doc={activeDoc}
+                      onUpdateDoc={handleUpdateDocFromForm}
+                      profiles={allProfiles}
+                      onImportProfile={(prof) => setCustomProfiles((p) => [...p, prof])}
+                      grayscaleLevel={grayscaleLevel}
+                      onChangeGrayscaleLevel={setGrayscaleLevel}
+                      lang={lang}
+                    />
+                  )}
+                </div>
               </div>
 
-              {leftTab === "code" ? (
-                <div className="h-[580px]">
-                  <CodeEditorPane
-                    value={rawText}
-                    onChange={commitText}
-                    errors={parsed.errors}
-                    theme={theme}
-                  />
-                </div>
-              ) : (
-                <ParamFormPane
-                  doc={activeDoc}
-                  onUpdateDoc={handleUpdateDocFromForm}
-                  profiles={allProfiles}
-                  onImportProfile={(prof) => setCustomProfiles((p) => [...p, prof])}
-                  grayscaleLevel={grayscaleLevel}
-                  onChangeGrayscaleLevel={setGrayscaleLevel}
-                  lang={lang}
-                />
-              )}
+              <DrcIssuesCard report={drcReport} lang={lang} />
             </section>
 
-            {/* Right Pane: Unified Instrument Stage + Cutaway + Telemetry/DRC */}
-            <section className="lg:col-span-7 space-y-3">
-              <div className="iw-card overflow-hidden">
-                {/* Single-row Instrument Control Strip */}
-                <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)]">
+            {/* Right Column: Adaptive Waveform Stage + Hardware Cutaway + Bottom-Aligned 5-KPI Strip */}
+            <section className="lg:col-span-7 flex flex-col min-h-0 gap-2.5">
+              <div className="flex-1 min-h-[360px] lg:min-h-0 iw-card overflow-hidden flex flex-col">
+                {/* Single-Row Instrument Control Bar */}
+                <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] shrink-0">
                   <div className="iw-segmented">
                     <button
                       className="iw-seg-btn"
@@ -504,17 +517,17 @@ export function App() {
                         setSkinOverride((e.target.value || null) as SvgSkinId | null)
                       }
                     >
-                      <option value="">Auto skin</option>
-                      <option value="nature-light">Nature light</option>
-                      <option value="dark-slides">Dark slides</option>
-                      <option value="mono-print">Mono print</option>
+                      <option value="">{t.skinAuto}</option>
+                      <option value="nature-light">{t.skinNature}</option>
+                      <option value="dark-slides">{t.skinDark}</option>
+                      <option value="mono-print">{t.skinMono}</option>
                     </select>
                   </div>
                 </div>
 
-                {/* Hairline Grayscale Switcher Strip (zero nested card box) */}
+                {/* Compact Grayscale Bar */}
                 {hasGrayscale && activeDoc.grayscale && (
-                  <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-subtle)] iw-text-sm">
+                  <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-subtle)] iw-text-sm shrink-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-[var(--muted)]">{t.grayscaleLevel}</span>
                       <div className="iw-segmented">
@@ -523,7 +536,7 @@ export function App() {
                           return (
                             <button
                               key={lvl.level}
-                              className="iw-seg-btn tabular-nums !py-0.5 !px-2.5"
+                              className="iw-seg-btn tabular-nums !py-0.5 !px-2"
                               data-active={active}
                               onClick={() => setGrayscaleLevel(lvl.level)}
                             >
@@ -534,7 +547,7 @@ export function App() {
                       </div>
                     </div>
                     <button
-                      className="iw-seg-btn"
+                      className="iw-seg-btn !py-0.5"
                       data-active={showGrayscaleOverlay}
                       onClick={() => setShowGrayscaleOverlay(!showGrayscaleOverlay)}
                     >
@@ -544,7 +557,10 @@ export function App() {
                 )}
 
                 {/* Flush Unboxed Waveform Stage */}
-                <div style={{ backgroundColor: stageBg }}>
+                <div
+                  className="flex-1 min-h-0 flex flex-col"
+                  style={{ backgroundColor: stageBg }}
+                >
                   <InteractiveCanvas
                     compiled={compiled}
                     sim={sim}
@@ -575,7 +591,7 @@ export function App() {
                 />
               )}
 
-              <DrcPanel report={drcReport} sim={sim} lang={lang} />
+              <DrcMetricsStrip report={drcReport} sim={sim} lang={lang} />
             </section>
           </div>
         )}
@@ -589,11 +605,11 @@ export function App() {
         )}
       </main>
 
-      {/* Clean-room & safety footer */}
-      <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-3.5 px-4 iw-text-sm text-[var(--muted)]">
-        <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+      {/* Compact Single-Line Safety & Clean-Room Footer */}
+      <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-1.5 px-4 iw-text-sm text-[var(--muted)] shrink-0">
+        <div className="max-w-[1520px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-1">
           <span>MIT License · InkWave v0.2.0 Clean-Room Open-Source Project</span>
-          <span>{t.disclaimer}</span>
+          <span className="truncate max-w-full">{t.disclaimer}</span>
         </div>
       </footer>
 
