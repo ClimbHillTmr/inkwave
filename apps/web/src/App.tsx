@@ -304,24 +304,24 @@ export function App() {
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* Shoreline Daylight / Deep-Water Night frosted sticky header */}
+      {/* Precision Instrument frosted sticky header */}
       <header
         className="sticky top-0 z-30 border-b border-[var(--line)] backdrop-blur-md"
         style={{ background: "var(--header-bg)" }}
       >
-        <div className="max-w-[1380px] mx-auto px-4 h-16 flex items-center justify-between gap-3">
+        <div className="max-w-[1400px] mx-auto px-4 h-15 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="w-7 h-7 rounded-md flex items-center justify-center bg-[var(--accent)] text-[var(--accent-ink)]">
-                <Activity size={16} />
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--accent)] text-[var(--accent-ink)]">
+                <Activity size={16} strokeWidth={2.2} />
               </span>
               <strong
-                className="text-lg font-bold tracking-tight"
-                style={{ letterSpacing: "-0.04em" }}
+                className="text-[19px] font-bold tracking-tight text-[var(--ink)]"
+                style={{ letterSpacing: "-0.035em" }}
               >
                 InkWave
               </strong>
-              <span className="text-[10.5px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+              <span className="text-[11px] font-mono-code text-[var(--muted)]">
                 v0.2.0
               </span>
             </div>
@@ -330,9 +330,9 @@ export function App() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap justify-end">
+          <div className="flex items-center gap-1.5 flex-wrap justify-end">
             <select
-              className="iw-input max-w-[230px]"
+              className="iw-input max-w-[235px]"
               aria-label={t.presets}
               onChange={(e) => loadPreset(e.target.value)}
               defaultValue={BUILTIN_PRESETS[0].id}
@@ -344,12 +344,14 @@ export function App() {
               ))}
             </select>
 
-            <button className="iw-btn" onClick={undo} disabled={!canUndo} title={t.undo}>
-              <Undo2 size={14} />
-            </button>
-            <button className="iw-btn" onClick={redo} disabled={!canRedo} title={t.redo}>
-              <Redo2 size={14} />
-            </button>
+            <div className="iw-segmented">
+              <button className="iw-seg-btn" onClick={undo} disabled={!canUndo} title={t.undo}>
+                <Undo2 size={14} />
+              </button>
+              <button className="iw-seg-btn" onClick={redo} disabled={!canRedo} title={t.redo}>
+                <Redo2 size={14} />
+              </button>
+            </div>
 
             <button
               className="iw-btn font-mono-code"
@@ -379,7 +381,7 @@ export function App() {
 
       {/* Main Navigation Tabs */}
       <div className="border-b border-[var(--line)] bg-[var(--bg-alt)]">
-        <div className="max-w-[1380px] mx-auto px-4 flex items-center gap-4 text-xs font-medium">
+        <div className="max-w-[1400px] mx-auto px-4 flex items-center gap-5 text-[13px] font-medium">
           {(
             [
               { id: "workbench", label: t.tabWorkbench },
@@ -390,7 +392,7 @@ export function App() {
             <button
               key={tab.id}
               onClick={() => setMainTab(tab.id)}
-              className={`py-2.5 px-1 border-b-2 transition-colors ${
+              className={`py-2.5 px-0.5 border-b-2 transition-colors ${
                 mainTab === tab.id
                   ? "border-[var(--accent)] text-[var(--accent)] font-semibold"
                   : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]"
@@ -403,21 +405,23 @@ export function App() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1380px] w-full mx-auto p-4">
+      <main className="flex-1 max-w-[1400px] w-full mx-auto p-4">
         {mainTab === "workbench" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             {/* Left Pane: CodeMirror 6 + Parameter Form */}
             <section className="lg:col-span-5 iw-card p-3 space-y-3">
-              <div className="flex items-center justify-between border-b border-[var(--line)] pb-2">
-                <div className="flex gap-1.5">
+              <div className="flex items-center justify-between border-b border-[var(--line)] pb-2.5">
+                <div className="iw-segmented">
                   <button
-                    className={`iw-btn text-xs ${leftTab === "code" ? "iw-btn-primary" : ""}`}
+                    className="iw-seg-btn"
+                    data-active={leftTab === "code"}
                     onClick={() => setLeftTab("code")}
                   >
                     {t.codeTab}
                   </button>
                   <button
-                    className={`iw-btn text-xs ${leftTab === "form" ? "iw-btn-primary" : ""}`}
+                    className="iw-seg-btn"
+                    data-active={leftTab === "form"}
                     onClick={() => setLeftTab("form")}
                   >
                     <SlidersHorizontal size={13} />
@@ -430,7 +434,7 @@ export function App() {
               </div>
 
               {leftTab === "code" ? (
-                <div className="h-[540px]">
+                <div className="h-[556px]">
                   <CodeEditorPane
                     value={rawText}
                     onChange={commitText}
@@ -451,27 +455,30 @@ export function App() {
               )}
             </section>
 
-            {/* Right Pane: Canvas + Toolbar + Schematic + DRC */}
+            {/* Right Pane: Canvas + Instrument Bar + Cutaway + Telemetry/DRC */}
             <section className="lg:col-span-7 space-y-3">
-              <div className="iw-card p-3 space-y-3">
-                {/* Canvas Toolbar */}
+              <div className="iw-card p-3 space-y-2.5">
+                {/* Consolidated Single-Row Instrument Control Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="iw-segmented">
                     <button
-                      className={`iw-btn ${showTriggers ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
+                      className="iw-seg-btn"
+                      data-active={showTriggers}
                       onClick={() => setShowTriggers(!showTriggers)}
                     >
                       <Layers size={13} />
                       {t.triggersToggle}
                     </button>
                     <button
-                      className={`iw-btn ${showAcoustic ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
+                      className="iw-seg-btn"
+                      data-active={showAcoustic}
                       onClick={() => setShowAcoustic(!showAcoustic)}
                     >
                       {t.acousticToggle}
                     </button>
                     <button
-                      className={`iw-btn ${showSchematic ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
+                      className="iw-seg-btn"
+                      data-active={showSchematic}
                       onClick={() => setShowSchematic(!showSchematic)}
                     >
                       {t.schematicToggle}
@@ -480,17 +487,17 @@ export function App() {
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
-                      className="iw-btn"
+                      className={`iw-btn text-xs ${ghostOverlay ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
                       onClick={() => setGhostOverlay(ghostOverlay ? null : compiled)}
                     >
                       <GitCompare size={13} />
                       {ghostOverlay ? t.clearBaseline : t.pinBaseline}
                     </button>
-                    <button className="iw-btn" onClick={() => setShowScopeModal(true)}>
+                    <button className="iw-btn text-xs" onClick={() => setShowScopeModal(true)}>
                       {t.scopeOverlay}
                     </button>
                     <select
-                      className="iw-input"
+                      className="iw-input text-xs"
                       value={skinOverride ?? ""}
                       onChange={(e) =>
                         setSkinOverride((e.target.value || null) as SvgSkinId | null)
@@ -506,32 +513,28 @@ export function App() {
 
                 {/* Grayscale Quick Switcher & Multi-Level Overlay Bar */}
                 {hasGrayscale && activeDoc.grayscale && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-xs">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-semibold text-[var(--muted)]">{t.grayscaleLevel}:</span>
-                      {activeDoc.grayscale.levels.map((lvl) => {
-                        const active = compiled.selectedGrayscale === lvl.level;
-                        return (
-                          <button
-                            key={lvl.level}
-                            className={`px-2 py-0.5 rounded font-mono-code border text-[11px] ${
-                              active
-                                ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
-                                : "bg-[var(--surface)] border-[var(--line)] text-[var(--ink-secondary)]"
-                            }`}
-                            onClick={() => setGrayscaleLevel(lvl.level)}
-                          >
-                            {lvl.level}
-                          </button>
-                        );
-                      })}
+                      <span className="font-medium text-[var(--muted)]">{t.grayscaleLevel}:</span>
+                      <div className="iw-segmented">
+                        {activeDoc.grayscale.levels.map((lvl) => {
+                          const active = compiled.selectedGrayscale === lvl.level;
+                          return (
+                            <button
+                              key={lvl.level}
+                              className="iw-seg-btn font-mono-code text-[11px] !py-0.5 !px-2"
+                              data-active={active}
+                              onClick={() => setGrayscaleLevel(lvl.level)}
+                            >
+                              {lvl.level}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                     <button
-                      className={`iw-btn text-[11px] ${
-                        showGrayscaleOverlay
-                          ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]"
-                          : ""
-                      }`}
+                      className="iw-seg-btn text-[11px]"
+                      data-active={showGrayscaleOverlay}
                       onClick={() => setShowGrayscaleOverlay(!showGrayscaleOverlay)}
                     >
                       {t.overlayGrayscale}

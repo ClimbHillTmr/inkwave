@@ -103,6 +103,8 @@ export function InteractiveCanvas({
   const yTrigTop = 44;
   const yDriveTop = yTrigTop + (trigH > 0 ? trigH + 18 : 0);
   const driveH = 200;
+  const acousticH = 170;
+  const yAcousticTop = yDriveTop + driveH + 18;
 
   const vPad = Math.max(4, (compiled.vMax - compiled.vMin) * 0.16);
   let yMinV = Math.min(0, compiled.vMin) - vPad;
@@ -122,6 +124,21 @@ export function InteractiveCanvas({
   const vSpan = Math.max(1, yMaxV - yMinV);
   const xOf = (t: number) => padL + (Math.max(0, Math.min(maxT, t)) / maxT) * plotW;
   const yV = (v: number) => yDriveTop + 14 + ((yMaxV - v) / vSpan) * (driveH - 28);
+
+  const pBounds = useMemo(() => {
+    let pMin = -sim.p_cap_v;
+    let pMax = sim.p_cap_v;
+    for (let i = 0; i < sim.p_v_eq.length; i++) {
+      if (sim.p_v_eq[i] < pMin) pMin = sim.p_v_eq[i];
+      if (sim.p_v_eq[i] > pMax) pMax = sim.p_v_eq[i];
+    }
+    const pPad = Math.max(3, (pMax - pMin) * 0.16);
+    const pLo = pMin - pPad;
+    const pHi = pMax + pPad;
+    return { pLo, pHi, pSpan: Math.max(1, pHi - pLo) };
+  }, [sim]);
+  const yP = (p: number) =>
+    yAcousticTop + 22 + ((pBounds.pHi - p) / pBounds.pSpan) * (acousticH - 36);
 
   const clientToTimeV = (clientX: number, clientY: number) => {
     const el = wrapperRef.current;
@@ -212,21 +229,44 @@ export function InteractiveCanvas({
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
 
-        {/* Interactive Overlay: Crosshair, Draggable PWL Nodes & Clickable Shared-Wall Bits */}
+        {/* Interactive Overlay: Synchronized Crosshair, Live Signal Dots & Draggable Nodes */}
         <svg
           className="absolute inset-0 w-full h-full pointer-events-none"
-          viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? 170 + 18 : 0) + 38}`}
+          viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0) + 38}`}
         >
-          {hoverTimeUs !== null && (
-            <line
-              x1={xOf(hoverTimeUs)}
-              y1={44}
-              x2={xOf(hoverTimeUs)}
-              y2={yDriveTop + driveH + (showAcoustic ? 188 : 0)}
-              stroke="var(--accent)"
-              strokeWidth="1"
-              strokeDasharray="3 3"
-            />
+          {hoverTimeUs !== null && readout && (
+            <>
+              <line
+                x1={xOf(hoverTimeUs)}
+                y1={44}
+                x2={xOf(hoverTimeUs)}
+                y2={yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0)}
+                stroke="var(--accent)"
+                strokeWidth="1"
+                strokeOpacity="0.7"
+                strokeDasharray="3 3"
+              />
+              {/* Synchronized live sample dot on Drive V(t) */}
+              <circle
+                cx={xOf(hoverTimeUs)}
+                cy={yV(readout.v)}
+                r="4"
+                fill="var(--accent)"
+                stroke="var(--surface)"
+                strokeWidth="1.8"
+              />
+              {/* Synchronized live sample dot on Acoustic p(t) */}
+              {showAcoustic && (
+                <circle
+                  cx={xOf(hoverTimeUs)}
+                  cy={yP(readout.p)}
+                  r="4"
+                  fill="var(--pressure-accent)"
+                  stroke="var(--surface)"
+                  strokeWidth="1.8"
+                />
+              )}
+            </>
           )}
 
           {compiled.mode === "pwl" &&
@@ -283,31 +323,40 @@ export function InteractiveCanvas({
       </div>
 
       {/* Live Crosshair Telemetry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-[11.5px] font-mono-code">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-[11.5px] font-mono-code tabular-nums">
         {readout ? (
-          <div className="flex flex-wrap gap-3.5">
-            <span>t = {readout.t.toFixed(2)} µs</span>
-            <span>V = {readout.v.toFixed(2)} V</span>
-            <span>dV/dt = {readout.dvdt.toFixed(1)} V/µs</span>
-            <span>p = {readout.p.toFixed(2)} V-eq</span>
-            <span>q = {readout.q.toFixed(2)}</span>
+          <div className="flex flex-wrap items-center gap-3.5">
+            <span className="text-[var(--ink)] font-medium">t = {readout.t.toFixed(2)} µs</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+              V = {readout.v.toFixed(2)} V
+            </span>
+            <span className="text-[var(--muted)]">dV/dt = {readout.dvdt.toFixed(1)} V/µs</span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[var(--pressure-accent)]" />
+              p = {readout.p.toFixed(2)} V-eq
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-[var(--outflow-accent)]" />
+              q = {readout.q.toFixed(2)}
+            </span>
             {readout.vMeas !== null && (
               <span className="text-[var(--accent)]">V_meas = {readout.vMeas.toFixed(2)} V</span>
             )}
           </div>
         ) : (
-          <span className="text-[var(--muted)]">
+          <span className="text-[var(--muted)] font-sans text-xs">
             {compiled.mode === "pwl"
               ? hasGrayscale
                 ? lang === "zh"
-                  ? "多灰阶模板：请在上方切换 GL0..GL3 槽位或在左侧 JSON5 编辑各子滴分段"
-                  : "Grayscale preset: switch GL0..GL3 above or edit slot segments in JSON5"
+                  ? "悬停画布查看同步游标读数；在上方切换 GL0..GL3 槽位或左侧编辑各子滴分段"
+                  : "Hover canvas for synchronized readout; switch GL0..GL3 above or edit slots on the left"
                 : lang === "zh"
-                  ? "提示：可直接拖拽波形圆点改时长/电压（按住 Shift 精细微调）"
-                  : "Tip: Drag waveform nodes to edit duration/voltage (hold Shift for fine-tune)"
+                  ? "拖拽波形圆点可实时修改时长与电压（按住 Shift 精细微调）"
+                  : "Drag waveform nodes to edit duration & voltage (hold Shift for fine-tune)"
               : lang === "zh"
-                ? "提示：可直接点击画布上方 b1/b2/b0 轨道或左侧矩阵切换 0/1"
-                : "Tip: Click b1/b2/b0 tracks directly on the canvas or left matrix to toggle 0/1"}
+                ? "点击画布上方 b1/b2/b0 开关轨或左侧矩阵直接切换 0/1"
+                : "Click b1/b2/b0 tracks directly on the canvas or left matrix to toggle 0/1"}
           </span>
         )}
         <span className="text-[var(--muted)]">
