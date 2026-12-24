@@ -213,154 +213,156 @@ export function InteractiveCanvas({
   }, [hoverTimeUs, compiled, sim, scopeOverlay]);
 
   return (
-    <div className="space-y-2">
-      <div
-        ref={wrapperRef}
-        className="relative w-full overflow-hidden rounded-lg border border-[var(--line)] select-none"
-        onPointerMove={handlePointerMove}
-        onPointerUp={finishDrag}
-        onPointerLeave={() => {
-          finishDrag();
-          onHoverTime(null);
-        }}
-      >
+    <div>
+      {/* Flush Unboxed Interactive SVG Stage with exact 1:1 overlay bounding box */}
+      <div className="px-2 pt-1.5 pb-1">
         <div
-          className="w-full [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
-          dangerouslySetInnerHTML={{ __html: svgMarkup }}
-        />
-
-        {/* Interactive Overlay: Synchronized Crosshair, Live Signal Dots & Draggable Nodes */}
-        <svg
-          className="absolute inset-0 w-full h-full pointer-events-none"
-          viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0) + 38}`}
+          ref={wrapperRef}
+          className="relative w-full overflow-hidden select-none"
+          onPointerMove={handlePointerMove}
+          onPointerUp={finishDrag}
+          onPointerLeave={() => {
+            finishDrag();
+            onHoverTime(null);
+          }}
         >
-          {hoverTimeUs !== null && readout && (
-            <>
-              <line
-                x1={xOf(hoverTimeUs)}
-                y1={44}
-                x2={xOf(hoverTimeUs)}
-                y2={yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0)}
-                stroke="var(--accent)"
-                strokeWidth="1"
-                strokeOpacity="0.7"
-                strokeDasharray="3 3"
-              />
-              {/* Synchronized live sample dot on Drive V(t) */}
-              <circle
-                cx={xOf(hoverTimeUs)}
-                cy={yV(readout.v)}
-                r="4"
-                fill="var(--accent)"
-                stroke="var(--surface)"
-                strokeWidth="1.8"
-              />
-              {/* Synchronized live sample dot on Acoustic p(t) */}
-              {showAcoustic && (
+          <div
+            className="w-full [&>svg]:w-full [&>svg]:h-auto [&>svg]:block"
+            dangerouslySetInnerHTML={{ __html: svgMarkup }}
+          />
+
+          {/* Interactive Overlay: Synchronized Crosshair, Live Signal Dots & Draggable Nodes */}
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox={`0 0 ${W} ${yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0) + 38}`}
+          >
+            {hoverTimeUs !== null && readout && (
+              <>
+                <line
+                  x1={xOf(hoverTimeUs)}
+                  y1={44}
+                  x2={xOf(hoverTimeUs)}
+                  y2={yDriveTop + driveH + (showAcoustic ? acousticH + 18 : 0)}
+                  stroke="var(--accent)"
+                  strokeWidth="1"
+                  strokeOpacity="0.65"
+                  strokeDasharray="3 3"
+                />
                 <circle
                   cx={xOf(hoverTimeUs)}
-                  cy={yP(readout.p)}
+                  cy={yV(readout.v)}
                   r="4"
-                  fill="var(--pressure-accent)"
-                  stroke="var(--surface)"
+                  fill="var(--accent)"
+                  stroke="var(--surface-canvas)"
                   strokeWidth="1.8"
                 />
-              )}
-            </>
-          )}
+                {showAcoustic && (
+                  <circle
+                    cx={xOf(hoverTimeUs)}
+                    cy={yP(readout.p)}
+                    r="4"
+                    fill="var(--pressure-accent)"
+                    stroke="var(--surface-canvas)"
+                    strokeWidth="1.8"
+                  />
+                )}
+              </>
+            )}
 
-          {compiled.mode === "pwl" &&
-            !hasGrayscale &&
-            compiled.segments.map((seg) => {
-              const cx = xOf(seg.tEnd_us);
-              const cy = yV(seg.vEnd);
-              const isErr = drcErrorSegments.includes(seg.index);
-              return (
-                <circle
-                  key={seg.index}
-                  cx={cx}
-                  cy={cy}
-                  r={draggingSeg === seg.index ? 6.5 : 5}
-                  fill={isErr ? "#dc2626" : "var(--surface)"}
-                  stroke={isErr ? "#ffffff" : "var(--accent)"}
-                  strokeWidth="2"
-                  className="pointer-events-auto cursor-grab active:cursor-grabbing"
-                  onPointerDown={(e) => {
-                    e.stopPropagation();
-                    setDraggingSeg(seg.index);
-                  }}
-                />
-              );
-            })}
+            {compiled.mode === "pwl" &&
+              !hasGrayscale &&
+              compiled.segments.map((seg) => {
+                const cx = xOf(seg.tEnd_us);
+                const cy = yV(seg.vEnd);
+                const isErr = drcErrorSegments.includes(seg.index);
+                return (
+                  <circle
+                    key={seg.index}
+                    cx={cx}
+                    cy={cy}
+                    r={draggingSeg === seg.index ? 6.5 : 4.8}
+                    fill={isErr ? "#dc2626" : "var(--surface-canvas)"}
+                    stroke={isErr ? "#ffffff" : "var(--accent)"}
+                    strokeWidth="2"
+                    className="pointer-events-auto cursor-grab active:cursor-grabbing"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      setDraggingSeg(seg.index);
+                    }}
+                  />
+                );
+              })}
 
-          {hasShared &&
-            showTriggers &&
-            onToggleSharedBit &&
-            compiled.sharedWall &&
-            (["activeOn", "inactive", "activeOff"] as const).map((trKey, rowIdx) => {
-              const sw = compiled.sharedWall!;
-              const ry = yTrigTop + 8 + rowIdx * 26;
-              const cellW = plotW / sw.nSamples;
-              return Array.from({ length: sw.nSamples }, (_, idx) => (
-                <rect
-                  key={`${trKey}-${idx}`}
-                  x={padL + idx * cellW}
-                  y={ry}
-                  width={cellW}
-                  height={24}
-                  fill="transparent"
-                  className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onToggleSharedBit(trKey, idx);
-                  }}
-                >
-                  <title>{`${trKey}[${idx}] (click to toggle)`}</title>
-                </rect>
-              ));
-            })}
-        </svg>
+            {hasShared &&
+              showTriggers &&
+              onToggleSharedBit &&
+              compiled.sharedWall &&
+              (["activeOn", "inactive", "activeOff"] as const).map((trKey, rowIdx) => {
+                const sw = compiled.sharedWall!;
+                const ry = yTrigTop + 8 + rowIdx * 26;
+                const cellW = plotW / sw.nSamples;
+                return Array.from({ length: sw.nSamples }, (_, idx) => (
+                  <rect
+                    key={`${trKey}-${idx}`}
+                    x={padL + idx * cellW}
+                    y={ry}
+                    width={cellW}
+                    height={24}
+                    fill="transparent"
+                    className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSharedBit(trKey, idx);
+                    }}
+                  >
+                    <title>{`${trKey}[${idx}] (click to toggle)`}</title>
+                  </rect>
+                ));
+              })}
+          </svg>
+        </div>
       </div>
 
-      {/* Live Crosshair Telemetry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-[11.5px] font-mono-code tabular-nums">
+      {/* Hairline Footer Readout Strip (plain sans-serif tabular-nums, >=13px, proper subscripts) */}
+      <div className="px-3.5 py-2 border-t border-[var(--line)] bg-[var(--surface)] flex flex-wrap items-center justify-between gap-2 iw-text-sm tabular-nums">
         {readout ? (
-          <div className="flex flex-wrap items-center gap-3.5">
-            <span className="text-[var(--ink)] font-medium">t = {readout.t.toFixed(2)} µs</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+          <div className="flex flex-wrap items-center gap-4">
+            <span className="font-semibold text-[var(--ink)]">t = {readout.t.toFixed(2)} µs</span>
+            <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
+              <span className="w-2.5 h-0.5 rounded-full bg-[var(--accent)]" />
               V = {readout.v.toFixed(2)} V
             </span>
             <span className="text-[var(--muted)]">dV/dt = {readout.dvdt.toFixed(1)} V/µs</span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[var(--pressure-accent)]" />
+            <span className="inline-flex items-center gap-1.5 text-[var(--ink)]">
+              <span className="w-2.5 h-0.5 rounded-full bg-[var(--pressure-accent)]" />
               p = {readout.p.toFixed(2)} V-eq
             </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-[var(--outflow-accent)]" />
+            <span className="inline-flex items-center gap-1.5 text-[var(--muted)]">
               q = {readout.q.toFixed(2)}
             </span>
             {readout.vMeas !== null && (
-              <span className="text-[var(--accent)]">V_meas = {readout.vMeas.toFixed(2)} V</span>
+              <span className="text-[var(--accent)] font-medium">
+                V<sub>meas</sub> = {readout.vMeas.toFixed(2)} V
+              </span>
             )}
           </div>
         ) : (
-          <span className="text-[var(--muted)] font-sans text-xs">
+          <span className="text-[var(--muted)]">
             {compiled.mode === "pwl"
               ? hasGrayscale
                 ? lang === "zh"
-                  ? "悬停画布查看同步游标读数；在上方切换 GL0..GL3 槽位或左侧编辑各子滴分段"
-                  : "Hover canvas for synchronized readout; switch GL0..GL3 above or edit slots on the left"
+                  ? "悬停画布读取同步电声游标；在上方切换 GL0 至 GL3 槽位或于左侧编辑子滴分段"
+                  : "Hover canvas for synchronized readout, or switch GL0 to GL3 above"
                 : lang === "zh"
-                  ? "拖拽波形圆点可实时修改时长与电压（按住 Shift 精细微调）"
-                  : "Drag waveform nodes to edit duration & voltage (hold Shift for fine-tune)"
+                  ? "直接拖拽波形拐点可调整时长与电压（按住 Shift 精细微调）"
+                  : "Drag waveform breakpoints directly to adjust duration and voltage (hold Shift for fine steps)"
               : lang === "zh"
-                ? "点击画布上方 b1/b2/b0 开关轨或左侧矩阵直接切换 0/1"
-                : "Click b1/b2/b0 tracks directly on the canvas or left matrix to toggle 0/1"}
+                ? "直接点击画布上方 b1/b2/b0 开关轨或左侧比特矩阵切换 0/1"
+                : "Click b1/b2/b0 switch tracks above or use the left bit matrix to toggle 0 and 1"}
           </span>
         )}
         <span className="text-[var(--muted)]">
-          {compiled.mode === "pwl" ? "PWL" : "Shared-Wall"} · {compiled.duration_us.toFixed(2)} µs
+          {compiled.mode === "pwl" ? "PWL" : "Shared-wall"} · {compiled.duration_us.toFixed(2)} µs
         </span>
       </div>
     </div>

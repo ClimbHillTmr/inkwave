@@ -86,44 +86,46 @@ export function ParamFormPane({
   };
 
   return (
-    <div className="space-y-4 text-xs overflow-y-auto pr-1 max-h-[640px]">
-      {/* Profile & Physics Engine */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-3 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]">
-        <div>
-          <label className="block font-semibold text-[var(--muted)] mb-1">{t.headProfile}</label>
-          <select
-            className="iw-input w-full"
-            value={doc.headProfileId ?? DEFAULT_HEAD_PROFILES[0].id}
-            onChange={(e) => onUpdateDoc({ ...doc, headProfileId: e.target.value })}
-          >
-            {profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {lang === "zh" && p.nameZh ? p.nameZh : p.name}
-              </option>
-            ))}
-          </select>
+    <div className="divide-y divide-[var(--line)] iw-text-sm overflow-y-auto max-h-[580px]">
+      {/* Section 1: Profile & Physics Engine (flat hairline section, zero nested boxes) */}
+      <div className="p-3.5 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="block font-medium text-[var(--muted)] mb-1">{t.headProfile}</label>
+            <select
+              className="iw-input w-full"
+              value={doc.headProfileId ?? DEFAULT_HEAD_PROFILES[0].id}
+              onChange={(e) => onUpdateDoc({ ...doc, headProfileId: e.target.value })}
+            >
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {lang === "zh" && p.nameZh ? p.nameZh : p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-medium text-[var(--muted)] mb-1">{t.physicsEngine}</label>
+            <select
+              className="iw-input w-full"
+              value={activeEngine}
+              onChange={(e) => {
+                const eng = e.target.value as PhysicsEngineId;
+                onUpdateDoc({
+                  ...doc,
+                  physics: { ...doc.physics, engine: eng }
+                });
+              }}
+            >
+              <option value="bogy-talke-1d">Bogy-Talke 1D acoustic</option>
+              <option value="lem-helmholtz">Helmholtz LEM (RLC RK4)</option>
+            </select>
+          </div>
         </div>
 
-        <div>
-          <label className="block font-semibold text-[var(--muted)] mb-1">{t.physicsEngine}</label>
-          <select
-            className="iw-input w-full"
-            value={activeEngine}
-            onChange={(e) => {
-              const eng = e.target.value as PhysicsEngineId;
-              onUpdateDoc({
-                ...doc,
-                physics: { ...doc.physics, engine: eng }
-              });
-            }}
-          >
-            <option value="bogy-talke-1d">Bogy–Talke 1D Acoustic</option>
-            <option value="lem-helmholtz">Helmholtz LEM (RLC RK4)</option>
-          </select>
-        </div>
-
-        <div className="sm:col-span-2 flex items-center justify-between pt-1">
-          <label className="iw-btn text-[11px]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="iw-btn">
             {t.importProfile}
             <input
               type="file"
@@ -137,57 +139,58 @@ export function ParamFormPane({
           </label>
 
           {doc.grayscale && doc.grayscale.levels.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="text-[var(--muted)] font-semibold">{t.grayscaleLevel}:</span>
-              {doc.grayscale.levels.map((lvl) => {
-                const active = (grayscaleLevel ?? doc.grayscale?.selectedLevel) === lvl.level;
-                return (
-                  <button
-                    key={lvl.level}
-                    className={`px-2 py-0.5 rounded font-mono-code border text-[11px] ${
-                      active
-                        ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
-                        : "bg-[var(--surface)] border-[var(--line)] text-[var(--ink-secondary)]"
-                    }`}
-                    onClick={() => onChangeGrayscaleLevel(lvl.level)}
-                  >
-                    {lvl.level}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-2">
+              <span className="text-[var(--muted)] font-medium">{t.grayscaleLevel}</span>
+              <div className="iw-segmented">
+                {doc.grayscale.levels.map((lvl) => {
+                  const active = (grayscaleLevel ?? doc.grayscale?.selectedLevel) === lvl.level;
+                  return (
+                    <button
+                      key={lvl.level}
+                      className="iw-seg-btn tabular-nums !py-0.5 !px-2"
+                      data-active={active}
+                      onClick={() => onChangeGrayscaleLevel(lvl.level)}
+                    >
+                      {lvl.level}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
       </div>
 
-      {/* Mode A: PWL Table */}
+      {/* Section 2A: PWL Segments Table (native clean table, sentence-case headers) */}
       {doc.mode === "pwl" && doc.pwl && (
-        <div className="space-y-2">
+        <div className="p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-[var(--ink-secondary)]">PWL Segments</span>
-            <button className="iw-btn text-[11px]" onClick={addSegment}>
+            <span className="font-semibold text-[var(--ink)]">
+              {lang === "zh" ? "PWL 连续分段表" : "PWL segments"}
+            </span>
+            <button className="iw-btn" onClick={addSegment}>
               {t.addSegment}
             </button>
           </div>
-          <div className="overflow-x-auto border border-[var(--line)] rounded-lg">
-            <table className="w-full text-left border-collapse">
-              <thead className="bg-[var(--surface-subtle)] text-[var(--muted)]">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse tabular-nums">
+              <thead className="border-b border-[var(--line)] text-[var(--muted)]">
                 <tr>
-                  <th className="p-1.5">#</th>
-                  <th className="p-1.5">Kind</th>
-                  <th className="p-1.5">Dur (µs)</th>
-                  <th className="p-1.5">To (V)</th>
-                  <th className="p-1.5">Phase</th>
-                  <th className="p-1.5"></th>
+                  <th className="py-1.5 pr-2 font-medium">#</th>
+                  <th className="py-1.5 px-1 font-medium">{lang === "zh" ? "类型" : "Kind"}</th>
+                  <th className="py-1.5 px-1 font-medium">{lang === "zh" ? "时长 (µs)" : "Duration (µs)"}</th>
+                  <th className="py-1.5 px-1 font-medium">{lang === "zh" ? "目标 (V)" : "Target (V)"}</th>
+                  <th className="py-1.5 px-1 font-medium">{lang === "zh" ? "相位" : "Phase"}</th>
+                  <th className="py-1.5 pl-1"></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-[var(--line)]">
                 {doc.pwl.segments.map((seg, idx) => (
-                  <tr key={idx} className="border-t border-[var(--line)]">
-                    <td className="p-1.5 font-mono-code text-[var(--muted)]">{idx}</td>
-                    <td className="p-1">
+                  <tr key={idx}>
+                    <td className="py-1.5 pr-2 text-[var(--muted)]">{idx}</td>
+                    <td className="py-1 px-1">
                       <select
-                        className="iw-input py-0.5 px-1"
+                        className="iw-input !py-1 !px-1.5"
                         value={seg.kind}
                         onChange={(e) =>
                           updateSegment(idx, { kind: e.target.value as PwlSegment["kind"] })
@@ -198,12 +201,12 @@ export function ParamFormPane({
                         <option value="step">step</option>
                       </select>
                     </td>
-                    <td className="p-1">
+                    <td className="py-1 px-1">
                       <input
                         type="number"
                         step="0.1"
                         min="0"
-                        className="iw-input w-16 py-0.5 px-1 font-mono-code"
+                        className="iw-input w-16 !py-1 !px-1.5 tabular-nums"
                         value={seg.dur_us ?? 0.5}
                         onChange={(e) =>
                           updateSegment(idx, {
@@ -213,18 +216,18 @@ export function ParamFormPane({
                         }
                       />
                     </td>
-                    <td className="p-1">
+                    <td className="py-1 px-1">
                       <input
                         type="number"
                         step="0.5"
-                        className="iw-input w-16 py-0.5 px-1 font-mono-code"
+                        className="iw-input w-16 !py-1 !px-1.5 tabular-nums"
                         value={seg.to_v}
                         onChange={(e) => updateSegment(idx, { to_v: Number(e.target.value) })}
                       />
                     </td>
-                    <td className="p-1">
+                    <td className="py-1 px-1">
                       <select
-                        className="iw-input py-0.5 px-1"
+                        className="iw-input !py-1 !px-1.5"
                         value={seg.phase ?? "idle"}
                         onChange={(e) =>
                           updateSegment(idx, { phase: e.target.value as PhaseLabel })
@@ -237,11 +240,11 @@ export function ParamFormPane({
                         ))}
                       </select>
                     </td>
-                    <td className="p-1 text-right">
+                    <td className="py-1 pl-1 text-right">
                       <button
-                        className="text-[var(--muted)] hover:text-[var(--danger)] px-1"
+                        className="text-[var(--muted)] hover:text-[var(--danger)] px-1.5 py-0.5"
                         onClick={() => deleteSegment(idx)}
-                        title="Delete"
+                        title="Delete segment"
                       >
                         ×
                       </button>
@@ -254,21 +257,21 @@ export function ParamFormPane({
         </div>
       )}
 
-      {/* Mode B: Shared-Wall Sliders + Bit Matrix */}
+      {/* Section 2B: Shared-Wall Sliders + Bit Matrix (flat hairline section) */}
       {doc.mode === "shared-wall" && doc.sharedWall && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]">
+        <div className="p-3.5 space-y-3.5">
+          <div className="grid grid-cols-2 gap-3 tabular-nums">
             <label className="space-y-1">
-              <div className="flex justify-between font-semibold text-[var(--muted)]">
+              <div className="flex justify-between font-medium text-[var(--muted)]">
                 <span>{t.sclkPeriod}</span>
-                <span className="font-mono-code text-[var(--ink)]">{doc.sharedWall.sclk_ns} ns</span>
+                <span className="text-[var(--ink)] font-semibold">{doc.sharedWall.sclk_ns} ns</span>
               </div>
               <input
                 type="range"
                 min={140}
                 max={320}
                 step={5}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.sharedWall.sclk_ns}
                 onChange={(e) =>
                   onUpdateDoc({
@@ -279,9 +282,9 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-1">
-              <div className="flex justify-between font-semibold text-[var(--muted)]">
+              <div className="flex justify-between font-medium text-[var(--muted)]">
                 <span>{t.driveVoltage}</span>
-                <span className="font-mono-code text-[var(--ink)]">
+                <span className="text-[var(--ink)] font-semibold">
                   {doc.sharedWall.drive_v.toFixed(1)} V
                 </span>
               </div>
@@ -290,7 +293,7 @@ export function ParamFormPane({
                 min={8}
                 max={30}
                 step={0.25}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.sharedWall.drive_v}
                 onChange={(e) =>
                   onUpdateDoc({
@@ -302,17 +305,19 @@ export function ParamFormPane({
             </label>
           </div>
 
-          <div className="p-2.5 rounded-lg border border-[var(--line)] overflow-x-auto">
-            <div className="text-[11px] font-semibold text-[var(--muted)] mb-2">
-              Shared-Wall 3-Track Bit Matrix (Click cells to toggle 0 / 1)
+          <div className="overflow-x-auto space-y-1.5">
+            <div className="font-medium text-[var(--muted)]">
+              {lang === "zh"
+                ? "共享壁三轨开关矩阵（点击单元格切换 0 / 1）"
+                : "Shared-wall 3-track bit matrix (click cells to toggle 0 or 1)"}
             </div>
             {(["activeOn", "inactive", "activeOff"] as const).map((trKey) => {
               const bits = parseBitTrack(doc.sharedWall!.tracks[trKey]);
               const label =
-                trKey === "activeOn" ? "b1 ON" : trKey === "inactive" ? "b2 INACT" : "b0 OFF";
+                trKey === "activeOn" ? "b1 on" : trKey === "inactive" ? "b2 inact" : "b0 off";
               return (
-                <div key={trKey} className="flex items-center gap-1 mb-1">
-                  <span className="w-16 shrink-0 font-mono-code text-[10.5px] text-[var(--muted)]">
+                <div key={trKey} className="flex items-center gap-1.5">
+                  <span className="w-16 shrink-0 text-[var(--muted)] font-medium">
                     {label}
                   </span>
                   <div className="flex gap-0.5">
@@ -321,7 +326,7 @@ export function ParamFormPane({
                         key={i}
                         onClick={() => toggleBit(trKey, i)}
                         title={`Sample ${i}: ${b}`}
-                        className={`w-4 h-5 rounded-sm font-mono-code text-[10px] border ${
+                        className={`w-5 h-6 rounded-sm font-mono-code iw-text-sm border ${
                           b
                             ? "bg-[var(--accent)] text-[var(--accent-ink)] border-[var(--accent)]"
                             : "bg-[var(--surface-subtle)] text-[var(--muted)] border-[var(--line)]"
@@ -338,19 +343,25 @@ export function ParamFormPane({
         </div>
       )}
 
-      {/* Physics Parameters Quick Tuning */}
-      <div className="p-3 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)] space-y-2">
-        <div className="font-semibold text-[var(--ink-secondary)]">
+      {/* Section 3: Physics Parameters Quick Tuning (proper HTML subscripts, zero raw slugs) */}
+      <div className="p-3.5 space-y-2.5 tabular-nums">
+        <div className="font-semibold text-[var(--ink)]">
           {activeEngine === "bogy-talke-1d"
-            ? "Bogy–Talke 1D Acoustic Parameters"
-            : "Helmholtz LEM Parameters"}
+            ? lang === "zh"
+              ? "Bogy-Talke 一维声学参数"
+              : "Bogy-Talke 1D acoustic parameters"
+            : lang === "zh"
+              ? "Helmholtz 集总模型参数"
+              : "Helmholtz LEM parameters"}
         </div>
         {activeEngine === "bogy-talke-1d" ? (
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="space-y-0.5">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
               <div className="flex justify-between text-[var(--muted)]">
-                <span>T_a (µs)</span>
-                <span className="font-mono-code">
+                <span>
+                  T<sub>a</sub> (µs)
+                </span>
+                <span className="text-[var(--ink)] font-semibold">
                   {(doc.physics?.bogyTalke?.t_a_us ?? 2.2).toFixed(2)}
                 </span>
               </div>
@@ -359,7 +370,7 @@ export function ParamFormPane({
                 min={1.0}
                 max={6.0}
                 step={0.05}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.physics?.bogyTalke?.t_a_us ?? 2.2}
                 onChange={(e) =>
                   onUpdateDoc({
@@ -381,10 +392,12 @@ export function ParamFormPane({
                 }
               />
             </label>
-            <label className="space-y-0.5">
+            <label className="space-y-1">
               <div className="flex justify-between text-[var(--muted)]">
-                <span>P_cap (V-eq)</span>
-                <span className="font-mono-code">
+                <span>
+                  P<sub>cap</sub> (V-eq)
+                </span>
+                <span className="text-[var(--ink)] font-semibold">
                   {(doc.physics?.bogyTalke?.p_cap_v ?? 15).toFixed(1)}
                 </span>
               </div>
@@ -393,7 +406,7 @@ export function ParamFormPane({
                 min={5}
                 max={30}
                 step={0.5}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.physics?.bogyTalke?.p_cap_v ?? 15}
                 onChange={(e) =>
                   onUpdateDoc({
@@ -417,18 +430,22 @@ export function ParamFormPane({
             </label>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="space-y-0.5">
+          <div className="grid grid-cols-2 gap-3">
+            <label className="space-y-1">
               <div className="flex justify-between text-[var(--muted)]">
-                <span>f_res (kHz)</span>
-                <span className="font-mono-code">{doc.physics?.lem?.f_res_khz ?? 180}</span>
+                <span>
+                  f<sub>res</sub> (kHz)
+                </span>
+                <span className="text-[var(--ink)] font-semibold">
+                  {doc.physics?.lem?.f_res_khz ?? 180}
+                </span>
               </div>
               <input
                 type="range"
                 min={50}
                 max={350}
                 step={5}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.physics?.lem?.f_res_khz ?? 180}
                 onChange={(e) =>
                   onUpdateDoc({
@@ -450,10 +467,10 @@ export function ParamFormPane({
                 }
               />
             </label>
-            <label className="space-y-0.5">
+            <label className="space-y-1">
               <div className="flex justify-between text-[var(--muted)]">
-                <span>Damping ζ</span>
-                <span className="font-mono-code">
+                <span>{lang === "zh" ? "阻尼比 ζ" : "Damping ζ"}</span>
+                <span className="text-[var(--ink)] font-semibold">
                   {(doc.physics?.lem?.zeta ?? 0.18).toFixed(2)}
                 </span>
               </div>
@@ -462,7 +479,7 @@ export function ParamFormPane({
                 min={0.04}
                 max={0.6}
                 step={0.02}
-                className="w-full"
+                className="w-full accent-[var(--accent)]"
                 value={doc.physics?.lem?.zeta ?? 0.18}
                 onChange={(e) =>
                   onUpdateDoc({

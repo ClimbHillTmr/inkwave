@@ -51,6 +51,16 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
 
   useEffect(() => {
     initWorker();
+    if (workerRef.current) {
+      setRunning(true);
+      workerRef.current.postMessage({
+        id: ++reqIdRef.current,
+        type: "calibrate",
+        doc,
+        csvText: SYNTHETIC_CALIBRATION_CSV,
+        engine: doc.physics?.engine ?? "bogy-talke-1d"
+      });
+    }
     return () => {
       workerRef.current?.terminate();
       workerRef.current = null;
@@ -93,7 +103,7 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="iw-card p-4 space-y-3 text-xs">
+      <div className="iw-card p-4 space-y-3 iw-text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <button className="iw-btn" onClick={() => setCsvText(SYNTHETIC_CALIBRATION_CSV)}>
@@ -116,7 +126,7 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
               value={engine}
               onChange={(e) => setEngine(e.target.value as PhysicsEngineId)}
             >
-              <option value="bogy-talke-1d">Bogy–Talke 1D</option>
+              <option value="bogy-talke-1d">Bogy-Talke 1D</option>
               <option value="lem-helmholtz">Helmholtz LEM</option>
             </select>
           </div>
@@ -126,14 +136,14 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                 {t.cancel}
               </button>
             )}
-            <button className="iw-btn iw-btn-primary" onClick={runCal} disabled={running}>
+            <button className="iw-btn iw-btn-primary tabular-nums" onClick={runCal} disabled={running}>
               {running ? `${progress}%` : t.calRun}
             </button>
           </div>
         </div>
 
         <textarea
-          className="iw-input w-full h-28 font-mono-code text-[11.5px]"
+          className="iw-input w-full h-28 font-mono-code iw-text-sm"
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
         />
@@ -141,72 +151,101 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
       </div>
 
       {result && (
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-            <div className="iw-card p-3.5">
-              <div className="text-[var(--muted)]">{t.calModelRmse}</div>
-              <div className="font-mono-code tabular-nums font-bold text-lg text-[var(--accent)]">
-                {result.modelRmse_pl.toFixed(4)} pL
-              </div>
-              <div className="font-mono-code tabular-nums text-[11px] text-[var(--muted)] mt-1">
-                {Object.entries(result.bestParams)
-                  .map(([k, v]) => `${k}=${v}`)
-                  .join(" · ")}
-              </div>
-            </div>
-            <div className="iw-card p-3.5">
-              <div className="text-[var(--muted)]">{t.calLinearRmse}</div>
-              <div className="font-mono-code tabular-nums font-bold text-lg text-[var(--ink)]">
-                {result.linearBaselineRmse_pl.toFixed(4)} pL
-              </div>
-            </div>
-            <div className="iw-card p-3.5 flex items-center justify-between gap-2">
-              <div>
-                <div className="text-[var(--muted)]">{t.calGain}</div>
-                <div className="font-mono-code tabular-nums font-bold text-lg text-[var(--sage)]">
-                  {result.improvementFactor.toFixed(2)}×
+        <div className="space-y-4 tabular-nums">
+          {/* Hairline-divided Calibration Metrics Strip */}
+          <div className="iw-card overflow-hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--line)]">
+              <div className="p-4 space-y-0.5">
+                <div className="iw-text-sm text-[var(--muted)]">{t.calModelRmse}</div>
+                <div className="iw-text-heading font-bold text-[var(--accent)]">
+                  {result.modelRmse_pl.toFixed(4)} pL
+                </div>
+                <div className="iw-text-sm text-[var(--muted)] pt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                  {Object.entries(result.bestParams).map(([k, v], idx) => (
+                    <span key={k}>
+                      {idx > 0 && <span className="mr-2.5">·</span>}
+                      {k === "t_a_us" ? (
+                        <>
+                          T<sub>a</sub> = {v} µs
+                        </>
+                      ) : k === "r_ref" ? (
+                        <>
+                          r<sub>ref</sub> = {v}
+                        </>
+                      ) : k === "p_cap_v" ? (
+                        <>
+                          P<sub>cap</sub> = {v} V
+                        </>
+                      ) : k === "f_res_khz" ? (
+                        <>
+                          f<sub>res</sub> = {v} kHz
+                        </>
+                      ) : k === "zeta" ? (
+                        <>ζ = {v}</>
+                      ) : (
+                        <>
+                          {k} = {v}
+                        </>
+                      )}
+                    </span>
+                  ))}
                 </div>
               </div>
-              {onApplyParams && (
-                <button className="iw-btn iw-btn-primary text-[11px]" onClick={handleApply}>
-                  {appliedFlash ? "✓" : t.applyFitted}
-                </button>
-              )}
+
+              <div className="p-4 space-y-0.5">
+                <div className="iw-text-sm text-[var(--muted)]">{t.calLinearRmse}</div>
+                <div className="iw-text-heading font-bold text-[var(--ink)]">
+                  {result.linearBaselineRmse_pl.toFixed(4)} pL
+                </div>
+              </div>
+
+              <div className="p-4 flex items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <div className="iw-text-sm text-[var(--muted)]">{t.calGain}</div>
+                  <div className="iw-text-heading font-bold text-[var(--sage)]">
+                    {result.improvementFactor.toFixed(2)}×
+                  </div>
+                </div>
+                {onApplyParams && (
+                  <button className="iw-btn" onClick={handleApply}>
+                    {appliedFlash ? (lang === "zh" ? "已应用" : "Applied") : t.applyFitted}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
           {hoveredPoint && hoverIdx !== null && (
-            <div className="px-3 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-[11.5px] font-mono-code tabular-nums flex flex-wrap gap-4">
+            <div className="iw-card px-4 py-2.5 iw-text-sm flex flex-wrap gap-5">
               <span className="font-semibold text-[var(--ink)]">Sample #{hoverIdx + 1}</span>
-              <span>Measured = {hoveredPoint.point.drop_vol_pl.toFixed(3)} pL</span>
-              <span className="text-[var(--accent)]">
-                Model = {hoveredPoint.predicted_pl.toFixed(3)} pL
+              <span>Measured {hoveredPoint.point.drop_vol_pl.toFixed(3)} pL</span>
+              <span className="text-[var(--accent)] font-medium">
+                Model {hoveredPoint.predicted_pl.toFixed(3)} pL
               </span>
               <span className="text-[var(--muted)]">
-                Linear = {hoveredPoint.linear_baseline_pl.toFixed(3)} pL
+                Linear {hoveredPoint.linear_baseline_pl.toFixed(3)} pL
               </span>
-              <span className="text-[var(--pressure-accent)]">
-                Residual = {hoveredPoint.residual_pl >= 0 ? "+" : ""}
+              <span className="text-[var(--pressure-accent)] font-medium">
+                Residual {hoveredPoint.residual_pl >= 0 ? "+" : ""}
                 {hoveredPoint.residual_pl.toFixed(3)} pL
               </span>
             </div>
           )}
 
-          {/* Parity Plot + Residual Plot side-by-side with linked hover highlight */}
+          {/* Unboxed Subtractive Parity & Residual Plots */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="iw-card p-3.5">
-              <div className="flex justify-between items-center text-xs font-semibold text-[var(--ink)] mb-2">
-                <span>
+            <div className="iw-card p-4 space-y-2">
+              <div className="flex justify-between items-baseline">
+                <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
                   {lang === "zh"
-                    ? "一致性对比图：实测 vs 预测体积 (pL)"
-                    : "Parity Plot: Measured vs Predicted (pL)"}
-                </span>
-                <span className="text-[10.5px] font-mono-code text-[var(--muted)]">
+                    ? "一致性对比：实测与预测体积 (pL)"
+                    : "Parity plot: measured vs predicted (pL)"}
+                </h3>
+                <span className="iw-text-sm text-[var(--muted)]">
                   ● Model · ○ Linear
                 </span>
               </div>
               <svg viewBox="0 0 420 225" className="w-full h-auto" onMouseLeave={() => setHoverIdx(null)}>
-                <rect x="46" y="14" width="354" height="174" rx="4" fill="var(--surface-subtle)" stroke="var(--line)" />
                 {(() => {
                   const maxV =
                     Math.max(
@@ -216,15 +255,13 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                       )
                     ) * 1.1;
                   const px = (v: number) => 46 + (v / maxV) * 354;
-                  const py = (v: number) => 188 - (v / maxV) * 174;
+                  const py = (v: number) => 188 - (v / maxV) * 172;
                   return (
                     <>
-                      {[0.25, 0.5, 0.75].map((f) => (
-                        <g key={f}>
-                          <line x1="46" y1={188 - f * 174} x2="400" y2={188 - f * 174} stroke="var(--line)" strokeDasharray="3 3" />
-                          <line x1={46 + f * 354} y1="14" x2={46 + f * 354} y2="188" stroke="var(--line)" strokeDasharray="3 3" />
-                        </g>
+                      {[0.25, 0.5, 0.75, 1].map((f) => (
+                        <line key={f} x1="46" y1={188 - f * 172} x2="400" y2={188 - f * 172} stroke="var(--line)" strokeWidth="1" />
                       ))}
+                      <line x1="46" y1="188" x2="400" y2="188" stroke="var(--line-strong)" strokeWidth="1" />
                       <line
                         x1={px(0)}
                         y1={py(0)}
@@ -233,7 +270,16 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                         stroke="var(--muted)"
                         strokeDasharray="4 3"
                       />
-                      <text x="392" y="28" textAnchor="end" fontSize="9.5" fontFamily="var(--mono)" fill="var(--muted)">
+                      <text
+                        x="394"
+                        y="42"
+                        textAnchor="end"
+                        fontSize="11"
+                        fill="var(--muted)"
+                        stroke="var(--surface)"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                      >
                         y = x
                       </text>
                       {result.points.map((pt, i) => {
@@ -263,13 +309,13 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                           </g>
                         );
                       })}
-                      <text x="46" y="206" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="46" y="206" fontSize="11" fill="var(--muted)">
                         0
                       </text>
-                      <text x="223" y="218" textAnchor="middle" fontSize="10" fill="var(--muted)">
-                        {lang === "zh" ? "实测体积 Measured (pL)" : "Measured (pL)"}
+                      <text x="223" y="218" textAnchor="middle" fontSize="11" fill="var(--muted)">
+                        {lang === "zh" ? "实测体积 (pL)" : "Measured volume (pL)"}
                       </text>
-                      <text x="400" y="206" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="400" y="206" textAnchor="end" fontSize="11" fill="var(--muted)">
                         {maxV.toFixed(1)} pL
                       </text>
                     </>
@@ -278,12 +324,11 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
               </svg>
             </div>
 
-            <div className="iw-card p-3.5">
-              <div className="text-xs font-semibold text-[var(--ink)] mb-2">
+            <div className="iw-card p-4 space-y-2">
+              <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
                 {t.residualPlot}
-              </div>
+              </h3>
               <svg viewBox="0 0 420 225" className="w-full h-auto" onMouseLeave={() => setHoverIdx(null)}>
-                <rect x="46" y="14" width="354" height="174" rx="4" fill="var(--surface-subtle)" stroke="var(--line)" />
                 {(() => {
                   const maxAbs = Math.max(
                     0.2,
@@ -291,12 +336,14 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                   ) * 1.2;
                   const n = Math.max(2, result.points.length);
                   const px = (i: number) => 58 + (i / (n - 1)) * 330;
-                  const py = (r: number) => 101 - (r / maxAbs) * 80;
+                  const py = (r: number) => 102 - (r / maxAbs) * 80;
                   return (
                     <>
-                      <line x1="46" y1="61" x2="400" y2="61" stroke="var(--line)" strokeDasharray="3 3" />
-                      <line x1="46" y1="141" x2="400" y2="141" stroke="var(--line)" strokeDasharray="3 3" />
-                      <line x1="46" y1="101" x2="400" y2="101" stroke="var(--muted)" strokeDasharray="4 3" />
+                      <line x1="46" y1="22" x2="400" y2="22" stroke="var(--line)" strokeWidth="1" />
+                      <line x1="46" y1="62" x2="400" y2="62" stroke="var(--line)" strokeWidth="1" />
+                      <line x1="46" y1="142" x2="400" y2="142" stroke="var(--line)" strokeWidth="1" />
+                      <line x1="46" y1="182" x2="400" y2="182" stroke="var(--line-strong)" strokeWidth="1" />
+                      <line x1="46" y1="102" x2="400" y2="102" stroke="var(--muted)" strokeDasharray="4 3" />
                       {result.points.map((pt, i) => {
                         const isHov = hoverIdx === i;
                         return (
@@ -307,12 +354,12 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                           >
                             <line
                               x1={px(i)}
-                              y1="101"
+                              y1="102"
                               x2={px(i)}
                               y2={py(pt.residual_pl)}
                               stroke={isHov ? "var(--outflow-accent)" : "var(--accent)"}
                               strokeWidth={isHov ? 2.4 : 1.5}
-                              opacity={isHov ? 1 : 0.65}
+                              opacity={isHov ? 1 : 0.7}
                             />
                             <circle
                               cx={px(i)}
@@ -325,22 +372,22 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                           </g>
                         );
                       })}
-                      <text x="42" y="24" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="40" y="26" textAnchor="end" fontSize="11" fill="var(--muted)">
                         +{maxAbs.toFixed(2)}
                       </text>
-                      <text x="42" y="104" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="40" y="106" textAnchor="end" fontSize="11" fill="var(--muted)">
                         0
                       </text>
-                      <text x="42" y="185" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="40" y="186" textAnchor="end" fontSize="11" fill="var(--muted)">
                         -{maxAbs.toFixed(2)}
                       </text>
-                      <text x="58" y="206" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="58" y="206" fontSize="11" fill="var(--muted)">
                         #1
                       </text>
-                      <text x="223" y="218" textAnchor="middle" fontSize="10" fill="var(--muted)">
-                        {lang === "zh" ? "样本序号 Sample Index" : "Sample Index"}
+                      <text x="223" y="218" textAnchor="middle" fontSize="11" fill="var(--muted)">
+                        {lang === "zh" ? "样本序号" : "Sample index"}
                       </text>
-                      <text x="388" y="206" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                      <text x="388" y="206" textAnchor="end" fontSize="11" fill="var(--muted)">
                         #{n}
                       </text>
                     </>

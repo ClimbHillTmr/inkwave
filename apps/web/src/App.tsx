@@ -301,38 +301,37 @@ export function App() {
   };
 
   const hasGrayscale = Boolean(activeDoc.grayscale && activeDoc.grayscale.levels.length > 0);
+  const stageBg =
+    effectiveSkin === "dark-slides" ? "#0B0D11" : "#FFFFFF";
 
   return (
     <div className="min-h-screen flex flex-col">
-      {/* Precision Instrument frosted sticky header */}
+      {/* Single-line desktop navigation with clear brand wordmark hierarchy */}
       <header
         className="sticky top-0 z-30 border-b border-[var(--line)] backdrop-blur-md"
         style={{ background: "var(--header-bg)" }}
       >
-        <div className="max-w-[1400px] mx-auto px-4 h-15 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="flex items-center gap-2.5 shrink-0">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-3 min-w-0 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <span className="w-7 h-7 rounded-lg flex items-center justify-center bg-[var(--accent)] text-[var(--accent-ink)]">
                 <Activity size={16} strokeWidth={2.2} />
               </span>
               <strong
-                className="text-[19px] font-bold tracking-tight text-[var(--ink)]"
+                className="text-[19px] sm:text-[20px] font-bold text-[var(--ink)]"
                 style={{ letterSpacing: "-0.035em" }}
               >
                 InkWave
               </strong>
-              <span className="text-[11px] font-mono-code text-[var(--muted)]">
-                v0.2.0
-              </span>
             </div>
-            <span className="hidden md:inline-block pl-3 border-l border-[var(--line-strong)] text-xs text-[var(--muted)] truncate">
+            <span className="hidden lg:inline-block pl-3 border-l border-[var(--line)] iw-text-sm text-[var(--muted)] truncate">
               {t.tagline}
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          <div className="flex items-center gap-1.5 min-w-0 justify-end">
             <select
-              className="iw-input max-w-[235px]"
+              className="iw-input w-[112px] sm:w-auto sm:max-w-[240px] truncate"
               aria-label={t.presets}
               onChange={(e) => loadPreset(e.target.value)}
               defaultValue={BUILTIN_PRESETS[0].id}
@@ -344,33 +343,37 @@ export function App() {
               ))}
             </select>
 
-            <div className="iw-segmented">
-              <button className="iw-seg-btn" onClick={undo} disabled={!canUndo} title={t.undo}>
-                <Undo2 size={14} />
-              </button>
-              <button className="iw-seg-btn" onClick={redo} disabled={!canRedo} title={t.redo}>
-                <Redo2 size={14} />
-              </button>
-            </div>
+            <span className="hidden md:inline-flex">
+              <span className="iw-segmented">
+                <button className="iw-seg-btn" onClick={undo} disabled={!canUndo} title={t.undo} aria-label={t.undo}>
+                  <Undo2 size={14} />
+                </button>
+                <button className="iw-seg-btn" onClick={redo} disabled={!canRedo} title={t.redo} aria-label={t.redo}>
+                  <Redo2 size={14} />
+                </button>
+              </span>
+            </span>
 
             <button
-              className="iw-btn font-mono-code"
+              className="iw-btn tabular-nums !px-2 sm:!px-2.5 shrink-0"
               onClick={() => setLang(lang === "en" ? "zh" : "en")}
             >
               {lang === "en" ? "中文" : "EN"}
             </button>
 
             <button
-              className="iw-btn"
+              className="iw-btn !px-2 sm:!px-2.5 shrink-0"
               onClick={() => setTheme(theme === "light" ? "dark" : "light")}
-              title="Toggle Theme"
+              title="Toggle theme"
+              aria-label="Toggle theme"
             >
               {theme === "light" ? <Moon size={14} /> : <Sun size={14} />}
             </button>
 
             <button
-              className="iw-btn iw-btn-primary"
+              className="iw-btn iw-btn-primary !px-2.5 sm:!px-3 shrink-0"
               onClick={() => setShowExportModal(true)}
+              aria-label={t.exportShare}
             >
               <Download size={14} />
               <span className="hidden sm:inline">{t.exportShare}</span>
@@ -380,8 +383,8 @@ export function App() {
       </header>
 
       {/* Main Navigation Tabs */}
-      <div className="border-b border-[var(--line)] bg-[var(--bg-alt)]">
-        <div className="max-w-[1400px] mx-auto px-4 flex items-center gap-5 text-[13px] font-medium">
+      <nav className="border-b border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
+        <div className="max-w-[1400px] mx-auto px-3 sm:px-4 flex items-center gap-5 sm:gap-6 whitespace-nowrap">
           {(
             [
               { id: "workbench", label: t.tabWorkbench },
@@ -392,25 +395,22 @@ export function App() {
             <button
               key={tab.id}
               onClick={() => setMainTab(tab.id)}
-              className={`py-2.5 px-0.5 border-b-2 transition-colors ${
-                mainTab === tab.id
-                  ? "border-[var(--accent)] text-[var(--accent)] font-semibold"
-                  : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink)]"
-              }`}
+              data-active={mainTab === tab.id}
+              className="iw-tab"
             >
               {tab.label}
             </button>
           ))}
         </div>
-      </div>
+      </nav>
 
-      {/* Main Content */}
+      {/* Main Workspace */}
       <main className="flex-1 max-w-[1400px] w-full mx-auto p-4">
         {mainTab === "workbench" && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-            {/* Left Pane: CodeMirror 6 + Parameter Form */}
-            <section className="lg:col-span-5 iw-card p-3 space-y-3">
-              <div className="flex items-center justify-between border-b border-[var(--line)] pb-2.5">
+            {/* Left Pane: Single flat surface with hairline header (zero nested cards) */}
+            <section className="lg:col-span-5 iw-card overflow-hidden">
+              <div className="px-3.5 py-2.5 flex items-center justify-between border-b border-[var(--line)]">
                 <div className="iw-segmented">
                   <button
                     className="iw-seg-btn"
@@ -428,13 +428,13 @@ export function App() {
                     {t.formTab}
                   </button>
                 </div>
-                <span className="text-[11px] font-mono-code text-[var(--muted)]">
-                  {activeDoc.mode}
+                <span className="iw-text-sm text-[var(--muted)]">
+                  {activeDoc.mode === "shared-wall" ? "Shared-wall" : "PWL"}
                 </span>
               </div>
 
               {leftTab === "code" ? (
-                <div className="h-[556px]">
+                <div className="h-[580px]">
                   <CodeEditorPane
                     value={rawText}
                     onChange={commitText}
@@ -455,11 +455,11 @@ export function App() {
               )}
             </section>
 
-            {/* Right Pane: Canvas + Instrument Bar + Cutaway + Telemetry/DRC */}
+            {/* Right Pane: Unified Instrument Stage + Cutaway + Telemetry/DRC */}
             <section className="lg:col-span-7 space-y-3">
-              <div className="iw-card p-3 space-y-2.5">
-                {/* Consolidated Single-Row Instrument Control Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="iw-card overflow-hidden">
+                {/* Single-row Instrument Control Strip */}
+                <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)]">
                   <div className="iw-segmented">
                     <button
                       className="iw-seg-btn"
@@ -487,42 +487,43 @@ export function App() {
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
-                      className={`iw-btn text-xs ${ghostOverlay ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
+                      className={`iw-btn ${ghostOverlay ? "bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]" : ""}`}
                       onClick={() => setGhostOverlay(ghostOverlay ? null : compiled)}
                     >
                       <GitCompare size={13} />
                       {ghostOverlay ? t.clearBaseline : t.pinBaseline}
                     </button>
-                    <button className="iw-btn text-xs" onClick={() => setShowScopeModal(true)}>
+                    <button className="iw-btn" onClick={() => setShowScopeModal(true)}>
                       {t.scopeOverlay}
                     </button>
                     <select
-                      className="iw-input text-xs"
+                      className="iw-input"
+                      aria-label={t.skinLabel}
                       value={skinOverride ?? ""}
                       onChange={(e) =>
                         setSkinOverride((e.target.value || null) as SvgSkinId | null)
                       }
                     >
-                      <option value="">Auto Theme</option>
-                      <option value="nature-light">Nature Light</option>
-                      <option value="dark-slides">Dark Slides</option>
-                      <option value="mono-print">Mono Print</option>
+                      <option value="">Auto skin</option>
+                      <option value="nature-light">Nature light</option>
+                      <option value="dark-slides">Dark slides</option>
+                      <option value="mono-print">Mono print</option>
                     </select>
                   </div>
                 </div>
 
-                {/* Grayscale Quick Switcher & Multi-Level Overlay Bar */}
+                {/* Hairline Grayscale Switcher Strip (zero nested card box) */}
                 {hasGrayscale && activeDoc.grayscale && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)] text-xs">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-medium text-[var(--muted)]">{t.grayscaleLevel}:</span>
+                  <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-subtle)] iw-text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium text-[var(--muted)]">{t.grayscaleLevel}</span>
                       <div className="iw-segmented">
                         {activeDoc.grayscale.levels.map((lvl) => {
                           const active = compiled.selectedGrayscale === lvl.level;
                           return (
                             <button
                               key={lvl.level}
-                              className="iw-seg-btn font-mono-code text-[11px] !py-0.5 !px-2"
+                              className="iw-seg-btn tabular-nums !py-0.5 !px-2.5"
                               data-active={active}
                               onClick={() => setGrayscaleLevel(lvl.level)}
                             >
@@ -533,7 +534,7 @@ export function App() {
                       </div>
                     </div>
                     <button
-                      className="iw-seg-btn text-[11px]"
+                      className="iw-seg-btn"
                       data-active={showGrayscaleOverlay}
                       onClick={() => setShowGrayscaleOverlay(!showGrayscaleOverlay)}
                     >
@@ -542,24 +543,27 @@ export function App() {
                   </div>
                 )}
 
-                <InteractiveCanvas
-                  compiled={compiled}
-                  sim={sim}
-                  skin={effectiveSkin}
-                  lang={lang}
-                  showTriggers={showTriggers}
-                  showAcoustic={showAcoustic}
-                  showGrayscaleOverlay={showGrayscaleOverlay}
-                  hasGrayscale={hasGrayscale}
-                  ghostOverlay={ghostOverlay}
-                  scopeOverlay={scopeOverlay}
-                  drcErrorSegments={drcErrorSegments}
-                  hoverTimeUs={hoverTimeUs}
-                  onHoverTime={setHoverTimeUs}
-                  onDragSegment={handleDragSegment}
-                  onDragEnd={() => commitText(rawText)}
-                  onToggleSharedBit={handleToggleSharedBit}
-                />
+                {/* Flush Unboxed Waveform Stage */}
+                <div style={{ backgroundColor: stageBg }}>
+                  <InteractiveCanvas
+                    compiled={compiled}
+                    sim={sim}
+                    skin={effectiveSkin}
+                    lang={lang}
+                    showTriggers={showTriggers}
+                    showAcoustic={showAcoustic}
+                    showGrayscaleOverlay={showGrayscaleOverlay}
+                    hasGrayscale={hasGrayscale}
+                    ghostOverlay={ghostOverlay}
+                    scopeOverlay={scopeOverlay}
+                    drcErrorSegments={drcErrorSegments}
+                    hoverTimeUs={hoverTimeUs}
+                    onHoverTime={setHoverTimeUs}
+                    onDragSegment={handleDragSegment}
+                    onDragEnd={() => commitText(rawText)}
+                    onToggleSharedBit={handleToggleSharedBit}
+                  />
+                </div>
               </div>
 
               {showSchematic && (
@@ -585,9 +589,9 @@ export function App() {
         )}
       </main>
 
-      {/* Non-intrusive safety & clean-room footer */}
-      <footer className="border-t border-[var(--line)] bg-[var(--bg-alt)] py-3 px-4 text-center text-[11.5px] text-[var(--muted)]">
-        <div className="max-w-[1380px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+      {/* Clean-room & safety footer */}
+      <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-3.5 px-4 iw-text-sm text-[var(--muted)]">
+        <div className="max-w-[1400px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>MIT License · InkWave v0.2.0 Clean-Room Open-Source Project</span>
           <span>{t.disclaimer}</span>
         </div>

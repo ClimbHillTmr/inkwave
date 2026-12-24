@@ -9,7 +9,7 @@ interface Props {
   lang: Lang;
 }
 
-/** Perceptually uniform multi-stop scientific colormaps (Marine-Viridis / Slate-Amber-Crimson) */
+/** Perceptually uniform multi-stop scientific colormaps */
 function sampleColormap(norm: number, mode: "vol" | "rms"): [number, number, number] {
   const t = Math.max(0, Math.min(1, norm));
   const stops: Array<[number, number, number]> =
@@ -84,6 +84,19 @@ export function SweepPanel({ doc, physics, lang }: Props) {
         setRunning(false);
       }
     };
+    const initTimingMin = doc.mode === "shared-wall" ? 150 : 0.6;
+    const initTimingMax = doc.mode === "shared-wall" ? 280 : 4.4;
+    setRunning(true);
+    w.postMessage({
+      id: ++reqIdRef.current,
+      type: "sweep",
+      doc,
+      physics,
+      timingMin: initTimingMin,
+      timingMax: initTimingMax,
+      voltScaleMin: 0.7,
+      voltScaleMax: 1.3
+    });
     return () => {
       w.terminate();
       workerRef.current = null;
@@ -128,7 +141,6 @@ export function SweepPanel({ doc, physics, lang }: Props) {
       }
     }
 
-    // Interactive crosshair highlight on hovered cell
     if (hoverCell) {
       const cx = (hoverCell.ix + 0.5) * cellW;
       const cy = (ny - 1 - hoverCell.iy + 0.5) * cellH;
@@ -199,7 +211,7 @@ export function SweepPanel({ doc, physics, lang }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="iw-card p-4 flex flex-wrap items-end gap-3 text-xs">
+      <div className="iw-card p-4 flex flex-wrap items-end gap-3 iw-text-sm tabular-nums">
         <label className="space-y-1">
           <div className="text-[var(--muted)]">
             {isShared
@@ -208,7 +220,7 @@ export function SweepPanel({ doc, physics, lang }: Props) {
           </div>
           <input
             type="number"
-            className="iw-input w-24 font-mono-code"
+            className="iw-input w-24 tabular-nums"
             value={timingMin}
             onChange={(e) => setTimingMin(Number(e.target.value))}
           />
@@ -221,27 +233,27 @@ export function SweepPanel({ doc, physics, lang }: Props) {
           </div>
           <input
             type="number"
-            className="iw-input w-24 font-mono-code"
+            className="iw-input w-24 tabular-nums"
             value={timingMax}
             onChange={(e) => setTimingMax(Number(e.target.value))}
           />
         </label>
         <label className="space-y-1">
-          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率最小" : "Volt Scale min"}</div>
+          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率下限" : "Voltage scale min"}</div>
           <input
             type="number"
             step="0.05"
-            className="iw-input w-24 font-mono-code"
+            className="iw-input w-24 tabular-nums"
             value={voltMin}
             onChange={(e) => setVoltMin(Number(e.target.value))}
           />
         </label>
         <label className="space-y-1">
-          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率最大" : "Volt Scale max"}</div>
+          <div className="text-[var(--muted)]">{lang === "zh" ? "电压倍率上限" : "Voltage scale max"}</div>
           <input
             type="number"
             step="0.05"
-            className="iw-input w-24 font-mono-code"
+            className="iw-input w-24 tabular-nums"
             value={voltMax}
             onChange={(e) => setVoltMax(Number(e.target.value))}
           />
@@ -272,21 +284,14 @@ export function SweepPanel({ doc, physics, lang }: Props) {
 
       {sweep1D && sweep2D && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* 1D Resonance Slice with Gridlines, Area Fill & Peak Marker */}
-          <div className="iw-card p-3.5 space-y-2">
-            <div className="text-xs font-semibold text-[var(--ink)]">
+          {/* Unboxed Subtractive 1D Resonance Slice (zero inner rect box, zero gradient) */}
+          <div className="iw-card p-4 space-y-2">
+            <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
               {lang === "zh"
-                ? `1D 扫描曲线：${sweep2D.xLabel} → ${metric === "vol" ? "预测墨滴体积 (pL)" : "残余震荡 (V-eq)"}`
-                : `1D Slice: ${sweep2D.xLabel} → ${metric === "vol" ? "Drop Volume (pL)" : "Residual RMS (V-eq)"}`}
-            </div>
-            <svg viewBox="0 0 420 225" className="w-full h-auto">
-              <defs>
-                <linearGradient id="iw-sweep-fill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.22" />
-                  <stop offset="100%" stopColor="var(--accent)" stopOpacity="0.01" />
-                </linearGradient>
-              </defs>
-              <rect x="48" y="14" width="356" height="170" rx="4" fill="var(--surface-subtle)" stroke="var(--line)" />
+                ? `一维谐振切片：${sweep2D.xLabel}`
+                : `1D resonance slice by ${sweep2D.xLabel}`}
+            </h3>
+            <svg viewBox="0 0 420 222" className="w-full h-auto tabular-nums">
               {(() => {
                 const xs = sweep1D.map((p) => p.paramValue);
                 const ys = sweep1D.map((p) => (metric === "vol" ? p.drop_vol_pl : p.residual_rms_v_eq));
@@ -294,57 +299,59 @@ export function SweepPanel({ doc, physics, lang }: Props) {
                 const x1 = Math.max(...xs);
                 const y1 = Math.max(0.5, ...ys) * 1.15;
                 const px = (x: number) => 48 + ((x - x0) / Math.max(1e-6, x1 - x0)) * 356;
-                const py = (y: number) => 184 - (y / y1) * 170;
+                const py = (y: number) => 186 - (y / y1) * 168;
                 const d = ys
                   .map((val, i) => `${i === 0 ? "M" : "L"} ${px(xs[i]).toFixed(1)} ${py(val).toFixed(1)}`)
                   .join(" ");
-                const dArea = `${d} L ${px(xs[xs.length - 1]).toFixed(1)} 184 L ${px(xs[0]).toFixed(1)} 184 Z`;
                 let peakIdx = 0;
                 for (let i = 1; i < ys.length; i++) {
                   if (ys[i] > ys[peakIdx]) peakIdx = i;
                 }
                 const peakX = px(xs[peakIdx]);
                 const peakY = py(ys[peakIdx]);
+                const unit = metric === "vol" ? "pL" : "V";
                 return (
                   <>
-                    {[0.25, 0.5, 0.75].map((frac) => (
+                    {[0.25, 0.5, 0.75, 1].map((frac) => (
                       <line
                         key={frac}
                         x1="48"
-                        y1={184 - frac * 170}
+                        y1={186 - frac * 168}
                         x2="404"
-                        y2={184 - frac * 170}
+                        y2={186 - frac * 168}
                         stroke="var(--line)"
-                        strokeDasharray="3 3"
+                        strokeWidth="1"
                       />
                     ))}
-                    <path d={dArea} fill="url(#iw-sweep-fill)" />
-                    <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.2" strokeLinejoin="round" />
-                    <circle cx={peakX} cy={peakY} r="4" fill="var(--outflow-accent)" stroke="var(--surface)" strokeWidth="1.5" />
+                    <line x1="48" y1="186" x2="404" y2="186" stroke="var(--line-strong)" strokeWidth="1" />
+                    <path d={d} fill="none" stroke="var(--accent)" strokeWidth="2.25" strokeLinejoin="round" />
+                    <circle cx={peakX} cy={peakY} r="4" fill="var(--outflow-accent)" stroke="var(--surface)" strokeWidth="1.6" />
                     <text
-                      x={Math.min(365, Math.max(85, peakX))}
-                      y={Math.max(26, peakY - 8)}
+                      x={Math.min(358, Math.max(92, peakX))}
+                      y={Math.max(28, peakY - 9)}
                       textAnchor="middle"
-                      fontSize="9.5"
+                      fontSize="11"
                       fontWeight="600"
-                      fontFamily="var(--mono)"
                       fill="var(--ink)"
+                      stroke="var(--surface)"
+                      strokeWidth="3.5"
+                      paintOrder="stroke"
                     >
-                      peak {ys[peakIdx].toFixed(2)} @ {xs[peakIdx].toFixed(2)}
+                      Peak {ys[peakIdx].toFixed(2)} {unit} at {xs[peakIdx].toFixed(2)}
                     </text>
-                    <text x="48" y="204" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                    <text x="48" y="206" fontSize="11" fill="var(--muted)">
                       {x0.toFixed(1)}
                     </text>
-                    <text x="226" y="204" textAnchor="middle" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                    <text x="226" y="206" textAnchor="middle" fontSize="11" fill="var(--muted)">
                       {((x0 + x1) / 2).toFixed(1)}
                     </text>
-                    <text x="404" y="204" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                    <text x="404" y="206" textAnchor="end" fontSize="11" fill="var(--muted)">
                       {x1.toFixed(1)}
                     </text>
-                    <text x="42" y="22" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                    <text x="40" y="22" textAnchor="end" fontSize="11" fill="var(--muted)">
                       {y1.toFixed(1)}
                     </text>
-                    <text x="42" y="186" textAnchor="end" fontSize="10" fill="var(--muted)" fontFamily="var(--mono)">
+                    <text x="40" y="190" textAnchor="end" fontSize="11" fill="var(--muted)">
                       0
                     </text>
                   </>
@@ -353,21 +360,21 @@ export function SweepPanel({ doc, physics, lang }: Props) {
             </svg>
           </div>
 
-          {/* 2D Heatmap with Perceptually Uniform Colormap, Axes & Crosshair Readout */}
-          <div className="iw-card p-3.5 space-y-2">
-            <div className="flex justify-between text-xs font-semibold text-[var(--ink)]">
-              <span>
+          {/* 2D Parameter Heatmap */}
+          <div className="iw-card p-4 space-y-2.5 tabular-nums">
+            <div className="flex justify-between items-baseline">
+              <h3 className="m-0 iw-text-body font-semibold text-[var(--ink)]">
                 {lang === "zh"
-                  ? `2D 参数热图：${sweep2D.xLabel} × ${sweep2D.yLabel}`
-                  : `2D Heatmap: ${sweep2D.xLabel} × ${sweep2D.yLabel}`}
-              </span>
-              <span className="font-mono-code tabular-nums text-[11px] text-[var(--muted)]">
-                [{gridRange.min.toFixed(2)}, {gridRange.max.toFixed(2)}] {metric === "vol" ? "pL" : "V"}
+                  ? `二维参数热图：${sweep2D.xLabel} × ${sweep2D.yLabel}`
+                  : `2D parameter map: ${sweep2D.xLabel} by ${sweep2D.yLabel}`}
+              </h3>
+              <span className="iw-text-sm text-[var(--muted)]">
+                {gridRange.min.toFixed(2)} to {gridRange.max.toFixed(2)} {metric === "vol" ? "pL" : "V"}
               </span>
             </div>
 
-            <div className="flex items-stretch gap-2">
-              <div className="flex flex-col justify-between text-[10px] font-mono-code tabular-nums text-[var(--muted)] py-0.5 text-right w-9">
+            <div className="flex items-stretch gap-2.5">
+              <div className="flex flex-col justify-between iw-text-sm text-[var(--muted)] py-0.5 text-right w-11">
                 <span>{sweep2D.yValues[sweep2D.yValues.length - 1].toFixed(2)}×</span>
                 <span>{((sweep2D.yValues[0] + sweep2D.yValues[sweep2D.yValues.length - 1]) / 2).toFixed(2)}×</span>
                 <span>{sweep2D.yValues[0].toFixed(2)}×</span>
@@ -379,9 +386,9 @@ export function SweepPanel({ doc, physics, lang }: Props) {
                   height={180}
                   onMouseMove={handleCanvasHover}
                   onMouseLeave={() => setHoverCell(null)}
-                  className="w-full h-44 rounded-md border border-[var(--line)] cursor-crosshair block"
+                  className="w-full h-44 rounded-sm cursor-crosshair block"
                 />
-                <div className="flex justify-between text-[10px] font-mono-code tabular-nums text-[var(--muted)]">
+                <div className="flex justify-between iw-text-sm text-[var(--muted)]">
                   <span>{sweep2D.xValues[0].toFixed(1)}</span>
                   <span>{((sweep2D.xValues[0] + sweep2D.xValues[sweep2D.xValues.length - 1]) / 2).toFixed(1)}</span>
                   <span>{sweep2D.xValues[sweep2D.xValues.length - 1].toFixed(1)}</span>
@@ -389,18 +396,18 @@ export function SweepPanel({ doc, physics, lang }: Props) {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-code tabular-nums text-[var(--muted)]">
-              <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 iw-text-sm text-[var(--muted)] pt-1">
+              <div className="flex items-center gap-2">
                 <span>{gridRange.min.toFixed(2)}</span>
                 <div
-                  className="w-32 h-2.5 rounded-sm border border-[var(--line)]"
+                  className="w-32 h-2.5 rounded-sm"
                   style={{ background: colorbarGradient }}
                 />
                 <span>{gridRange.max.toFixed(2)}</span>
               </div>
               {hoverCell && (
                 <span className="text-[var(--ink)] font-medium">
-                  x={hoverCell.x.toFixed(1)}, y={hoverCell.y.toFixed(2)}× → {hoverCell.vol.toFixed(2)} pL · RMS {hoverCell.rms.toFixed(2)} V
+                  {hoverCell.x.toFixed(1)}, {hoverCell.y.toFixed(2)}×: {hoverCell.vol.toFixed(2)} pL · {hoverCell.rms.toFixed(2)} V RMS
                 </span>
               )}
             </div>

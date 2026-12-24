@@ -28,65 +28,49 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
 
   const chamberFill =
     pNorm > 0.08
-      ? `rgba(245, 176, 65, ${(0.12 + Math.min(0.32, pNorm * 0.3)).toFixed(2)})`
+      ? `rgba(245, 176, 65, ${(0.12 + Math.min(0.28, pNorm * 0.28)).toFixed(2)})`
       : pNorm < -0.08
-        ? `rgba(56, 217, 192, ${(0.12 + Math.min(0.28, -pNorm * 0.28)).toFixed(2)})`
+        ? `rgba(56, 217, 192, ${(0.10 + Math.min(0.24, -pNorm * 0.24)).toFixed(2)})`
         : "var(--accent-soft)";
 
   const stateLabel = isEjecting
     ? lang === "zh"
       ? "喷射出流"
-      : "Ejecting"
+      : "Droplet ejection"
     : vNorm > 0.2
       ? lang === "zh"
         ? "外弯吸墨"
-        : "Outward Draw"
+        : "Outward draw"
       : vNorm < -0.2
         ? lang === "zh"
           ? "内夹推挤"
-          : "Inward Push"
+          : "Inward push"
         : lang === "zh"
           ? "静息平衡"
           : "Quiescent";
 
-  const stateDotColor = isEjecting
-    ? "var(--outflow-accent)"
-    : Math.abs(vNorm) > 0.2
-      ? "var(--accent)"
-      : "var(--muted)";
-
   return (
-    <div className="iw-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div className="space-y-2 min-w-0">
-        <div className="flex items-center gap-2">
-          <span
-            className="w-2 h-2 rounded-full shrink-0"
-            style={{ backgroundColor: stateDotColor }}
-          />
-          <span className="text-[13px] font-semibold text-[var(--ink)]">
-            {lang === "zh" ? "压电微腔与弯月面剖面映射" : "Piezo Chamber & Meniscus Cutaway"}
-          </span>
-          <span className="text-xs font-medium text-[var(--muted)]">· {stateLabel}</span>
+    <div className="iw-card px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="space-y-2.5 min-w-0">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <h3 className="m-0 font-semibold iw-text-body text-[var(--ink)]">
+            {lang === "zh" ? "压电微腔与弯月面实时剖面" : "Piezo chamber & meniscus cutaway"}
+          </h3>
+          <span className="iw-text-sm text-[var(--muted)]">· {stateLabel}</span>
         </div>
 
-        <div className="grid grid-cols-3 gap-3 text-[11.5px] font-mono-code tabular-nums">
+        <div className="flex flex-wrap gap-5 iw-text-sm tabular-nums">
           <div>
-            <div className="text-[10.5px] font-sans text-[var(--muted)]">
-              {lang === "zh" ? "采样时刻" : "Sample t"}
-            </div>
-            <div className="text-[var(--ink)] font-semibold">{tQuery.toFixed(2)} µs</div>
+            <div className="text-[var(--muted)]">{lang === "zh" ? "采样时刻" : "Sample time"}</div>
+            <div className="font-semibold text-[var(--ink)]">{tQuery.toFixed(2)} µs</div>
           </div>
           <div>
-            <div className="text-[10.5px] font-sans text-[var(--muted)]">
-              {lang === "zh" ? "驱动电压" : "Drive V"}
-            </div>
-            <div className="text-[var(--accent)] font-semibold">{vNow.toFixed(1)} V</div>
+            <div className="text-[var(--muted)]">{lang === "zh" ? "驱动电压" : "Drive voltage"}</div>
+            <div className="font-semibold text-[var(--accent)]">{vNow.toFixed(1)} V</div>
           </div>
           <div>
-            <div className="text-[10.5px] font-sans text-[var(--muted)]">
-              {lang === "zh" ? "腔内声压" : "Acoustic p"}
-            </div>
-            <div className="text-[var(--pressure-accent)] font-semibold">
+            <div className="text-[var(--muted)]">{lang === "zh" ? "腔内声压" : "Cavity pressure"}</div>
+            <div className="font-semibold text-[var(--pressure-accent)]">
               {pNow >= 0 ? "+" : ""}
               {pNow.toFixed(1)} V-eq
             </div>
@@ -94,91 +78,95 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
         </div>
       </div>
 
-      {/* Hardware Cutaway Cross-Section SVG */}
+      {/* Unboxed Subtractive Hardware Cutaway with Leader-Dots & Sentence-Case Labels */}
       <svg
-        width="244"
-        height="96"
-        viewBox="0 0 244 96"
-        className="shrink-0 rounded-md bg-[var(--surface-subtle)] border border-[var(--line)]"
+        width="312"
+        height="104"
+        viewBox="0 0 312 104"
+        className="shrink-0"
         aria-label={lang === "zh" ? "压电腔壁剖面图" : "Piezo printhead cutaway"}
       >
         <defs>
           <pattern id="iw-si-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-strong)" strokeWidth="1" strokeOpacity="0.45" />
+            <line x1="0" y1="0" x2="0" y2="6" stroke="var(--line-strong)" strokeWidth="1" strokeOpacity="0.55" />
           </pattern>
         </defs>
 
         {/* Supply manifold inlet */}
-        <rect x="6" y="34" width="22" height="28" fill={chamberFill} stroke="var(--line-strong)" strokeWidth="1" />
-        <text x="17" y="51" textAnchor="middle" fontSize="8" fill="var(--muted)" fontFamily="var(--mono)">
-          IN
-        </text>
-
-        {/* Top & Bottom PZT Actuator Stack (bends with V) */}
         <path
-          d={`M 32 18 Q 84 ${18 - bend} 136 18 L 136 11 Q 84 ${11 - bend} 32 11 Z`}
+          d="M 18 40 L 46 40 L 46 68 L 18 68"
+          fill={chamberFill}
+          stroke="var(--line-strong)"
+          strokeWidth="1.2"
+        />
+
+        {/* Top & Bottom PZT Actuator Stack (bends dynamically with V) */}
+        <path
+          d={`M 50 24 Q 112 ${24 - bend} 174 24 L 174 17 Q 112 ${17 - bend} 50 17 Z`}
           fill="var(--accent)"
-          fillOpacity={0.22 + Math.abs(vNorm) * 0.45}
+          fillOpacity={0.22 + Math.abs(vNorm) * 0.42}
           stroke="var(--accent)"
           strokeWidth="1.2"
         />
         <path
-          d={`M 32 78 Q 84 ${78 + bend} 136 78 L 136 85 Q 84 ${85 + bend} 32 85 Z`}
+          d={`M 50 84 Q 112 ${84 + bend} 174 84 L 174 91 Q 112 ${91 + bend} 50 91 Z`}
           fill="var(--accent)"
-          fillOpacity={0.22 + Math.abs(vNorm) * 0.45}
+          fillOpacity={0.22 + Math.abs(vNorm) * 0.42}
           stroke="var(--accent)"
           strokeWidth="1.2"
         />
 
-        {/* PZT Label */}
-        <text x="84" y="10" textAnchor="middle" fontSize="8" fill="var(--muted)" fontFamily="var(--mono)">
-          PZT
-        </text>
-
-        {/* Ink Chamber Cavity */}
+        {/* Ink Acoustic Cavity */}
         <path
-          d={`M 28 20 Q 84 ${20 - bend} 140 20 L 160 36 L 160 60 L 140 76 Q 84 ${76 + bend} 28 76 Z`}
+          d={`M 46 26 Q 112 ${26 - bend} 178 26 L 200 42 L 200 66 L 178 82 Q 112 ${82 + bend} 46 82 Z`}
           fill={chamberFill}
           stroke="var(--ink-secondary)"
-          strokeWidth="1.6"
+          strokeWidth="1.5"
         />
 
-        {/* Acoustic Pressure Wave Arc inside Chamber */}
-        {Math.abs(pNorm) > 0.12 && (
+        {/* Spatial Acoustic Pressure Wavefronts inside Cavity */}
+        {Math.abs(pNorm) > 0.1 && (
           <>
             <path
-              d="M 104 32 Q 112 48 104 64"
+              d="M 126 36 Q 135 54 126 72"
               fill="none"
               stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
-              strokeWidth="1.4"
-              strokeOpacity="0.65"
-              strokeDasharray="2 2"
+              strokeWidth="1.3"
+              strokeOpacity="0.55"
+              strokeDasharray="2.5 2.5"
             />
             <path
-              d="M 122 28 Q 131 48 122 68"
+              d="M 148 33 Q 158 54 148 75"
               fill="none"
               stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
-              strokeWidth="1.6"
-              strokeOpacity="0.85"
+              strokeWidth="1.5"
+              strokeOpacity="0.8"
+            />
+            <path
+              d="M 170 36 Q 178 54 170 72"
+              fill="none"
+              stroke={pNorm > 0 ? "var(--pressure-accent)" : "var(--accent)"}
+              strokeWidth="1.5"
+              strokeOpacity="0.9"
             />
           </>
         )}
 
-        {/* Nozzle Silicon Plate (hatched) */}
-        <rect x="160" y="14" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
-        <rect x="160" y="58" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
+        {/* Silicon Nozzle Plate Cross-Section */}
+        <rect x="200" y="20" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
+        <rect x="200" y="64" width="18" height="24" fill="url(#iw-si-hatch)" stroke="var(--line-strong)" strokeWidth="1" />
 
         {/* Tapered Nozzle Orifice */}
         <path
-          d="M 160 38 L 178 41 L 178 55 L 160 58 Z"
+          d="M 200 44 L 218 47 L 218 61 L 200 64 Z"
           fill={chamberFill}
           stroke="var(--ink-secondary)"
           strokeWidth="1.4"
         />
 
-        {/* Dynamic Meniscus */}
+        {/* Dynamic Capillary Meniscus */}
         <path
-          d={`M 178 41 Q ${178 + meniscusDx} 48 178 55`}
+          d={`M 218 47 Q ${218 + meniscusDx} 54 218 61`}
           fill="none"
           stroke={isEjecting ? "var(--outflow-accent)" : "var(--signal-stroke)"}
           strokeWidth="2.2"
@@ -189,27 +177,50 @@ export function PiezoSchematicWidget({ compiled, sim, hoverTimeUs, lang }: Props
         {isEjecting && (
           <>
             <line
-              x1="184"
-              y1="48"
-              x2={198 + dropProgress * 12}
-              y2="48"
+              x1="224"
+              y1="54"
+              x2={240 + dropProgress * 14}
+              y2="54"
               stroke="var(--outflow-accent)"
               strokeWidth={Math.max(1.2, 2.8 - dropProgress * 1.3)}
               strokeLinecap="round"
               opacity="0.85"
             />
             <circle
-              cx={208 + dropProgress * 18}
-              cy="48"
-              r={3.5 + dropProgress * 2.2}
+              cx={252 + dropProgress * 22}
+              cy="54"
+              r={3.6 + dropProgress * 2.2}
               fill="var(--outflow-accent)"
             />
           </>
         )}
 
-        {/* Nozzle Label */}
-        <text x="169" y="92" textAnchor="middle" fontSize="8" fill="var(--muted)" fontFamily="var(--mono)">
-          NOZZLE
+        {/* Leader-dots & sentence-case callouts (demolab research-visuals cutaway style) */}
+        <circle cx="30" cy="40" r="1.8" fill="var(--muted)" />
+        <line x1="30" y1="40" x2="30" y2="14" stroke="var(--line-strong)" strokeWidth="1" />
+        <text x="30" y="10" textAnchor="middle" fontSize="10.5" fill="var(--muted)">
+          {lang === "zh" ? "供墨歧管" : "Manifold"}
+        </text>
+
+        <circle cx="112" cy={17 - bend} r="1.8" fill="var(--accent)" />
+        <text
+          x="112"
+          y={Math.max(10, 11 - bend * 0.45)}
+          textAnchor="middle"
+          fontSize="10.5"
+          fontWeight="500"
+          fill="var(--ink-secondary)"
+          stroke="var(--surface)"
+          strokeWidth="3"
+          paintOrder="stroke"
+        >
+          {lang === "zh" ? "PZT 压电层" : "PZT actuator"}
+        </text>
+
+        <circle cx="218" cy="47" r="1.8" fill="var(--muted)" />
+        <line x1="218" y1="47" x2="246" y2="18" stroke="var(--line-strong)" strokeWidth="1" />
+        <text x="249" y="15" textAnchor="start" fontSize="10.5" fill="var(--muted)">
+          {lang === "zh" ? "弯月面" : "Meniscus"}
         </text>
       </svg>
     </div>

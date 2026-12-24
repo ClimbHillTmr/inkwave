@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   exportAwgCsv,
   exportGenericCsv,
@@ -61,6 +61,14 @@ export function ExportModal({
   const [copied, setCopied] = useState(false);
   const [importErr, setImportErr] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
   const safeSlug = compiled.name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
   const getExportSvg = () =>
     renderWaveformSvg(compiled, sim, {
@@ -109,31 +117,38 @@ export function ExportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-      <div className="iw-card w-full max-w-lg p-5 space-y-4 text-xs">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-bold text-[var(--ink)]">{t.exportShare}</h3>
-          <button className="iw-btn" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="iw-card w-full max-w-lg divide-y divide-[var(--line)] iw-text-sm shadow-[var(--shadow-card)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-3.5 flex items-center justify-between">
+          <h3 className="m-0 iw-text-heading font-bold text-[var(--ink)]">{t.exportShare}</h3>
+          <button className="iw-btn" onClick={onClose} aria-label="Close">
             ×
           </button>
         </div>
 
-        <div className="space-y-2 p-3 rounded-lg bg-[var(--surface-subtle)] border border-[var(--line)]">
-          <div className="flex items-center justify-between">
-            <span className="font-semibold text-[var(--ink-secondary)]">{t.skinLabel}</span>
+        <div className="px-5 py-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <span className="font-medium text-[var(--ink-secondary)]">{t.skinLabel}</span>
             <select
               className="iw-input"
               value={exportSkin}
               onChange={(e) => setExportSkin(e.target.value as SvgSkinId)}
             >
-              <option value="nature-light">Nature Light (Colorblind-Safe)</option>
-              <option value="dark-slides">Dark Slides</option>
-              <option value="mono-print">Mono Print</option>
+              <option value="nature-light">Nature light (Okabe-Ito)</option>
+              <option value="dark-slides">Dark slides</option>
+              <option value="mono-print">Mono print</option>
             </select>
           </div>
           <label className="flex items-center gap-2 text-[var(--ink-secondary)] cursor-pointer">
             <input
               type="checkbox"
+              className="accent-[var(--accent)]"
               checked={lockEn}
               onChange={(e) => setLockEn(e.target.checked)}
             />
@@ -141,69 +156,71 @@ export function ExportModal({
           </label>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <button
-            className="iw-btn iw-btn-primary justify-center"
-            onClick={() => downloadTextFile(`${safeSlug}.svg`, getExportSvg(), "image/svg+xml")}
-          >
-            SVG (Vector)
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadPngFromSvg(getExportSvg(), `${safeSlug}_300dpi.png`, 300)}
-          >
-            PNG (300 DPI)
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadPngFromSvg(getExportSvg(), `${safeSlug}_600dpi.png`, 600)}
-          >
-            {t.png600}
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadVectorPdfFromSvg(getExportSvg(), `${safeSlug}.pdf`)}
-          >
-            PDF (Vector)
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadTextFile(`${safeSlug}.cir`, exportSpicePwl(compiled))}
-          >
-            SPICE PWL
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadTextFile(`${safeSlug}.csv`, exportGenericCsv(compiled), "text/csv")}
-          >
-            CSV (t_ns, V_mV)
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadTextFile(`${safeSlug}_awg.csv`, exportAwgCsv(compiled), "text/csv")}
-          >
-            AWG CSV [-1,1]
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() => downloadTextFile(`${safeSlug}.json5`, rawJson5)}
-          >
-            JSON5 Source
-          </button>
-          <button
-            className="iw-btn justify-center"
-            onClick={() =>
-              downloadTextFile(`${safeSlug}_repro.py`, generatePythonScript(doc, compiled))
-            }
-          >
-            Python Script
-          </button>
-          <button className="iw-btn justify-center col-span-2 sm:col-span-3" onClick={handleShare}>
+        <div className="px-5 py-4 space-y-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <button
+              className="iw-btn iw-btn-primary justify-center"
+              onClick={() => downloadTextFile(`${safeSlug}.svg`, getExportSvg(), "image/svg+xml")}
+            >
+              SVG vector
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadPngFromSvg(getExportSvg(), `${safeSlug}_300dpi.png`, 300)}
+            >
+              PNG (300 DPI)
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadPngFromSvg(getExportSvg(), `${safeSlug}_600dpi.png`, 600)}
+            >
+              {t.png600}
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadVectorPdfFromSvg(getExportSvg(), `${safeSlug}.pdf`)}
+            >
+              PDF vector
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadTextFile(`${safeSlug}.cir`, exportSpicePwl(compiled))}
+            >
+              SPICE PWL
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadTextFile(`${safeSlug}.csv`, exportGenericCsv(compiled), "text/csv")}
+            >
+              CSV (ns, mV)
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadTextFile(`${safeSlug}_awg.csv`, exportAwgCsv(compiled), "text/csv")}
+            >
+              AWG CSV [-1, 1]
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() => downloadTextFile(`${safeSlug}.json5`, rawJson5)}
+            >
+              JSON5 source
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() =>
+                downloadTextFile(`${safeSlug}_repro.py`, generatePythonScript(doc, compiled))
+              }
+            >
+              Python script
+            </button>
+          </div>
+          <button className="iw-btn justify-center w-full" onClick={handleShare}>
             {copied ? t.copied : t.copyShareUrl}
           </button>
         </div>
 
-        <div className="pt-2 border-t border-[var(--line)] flex items-center justify-between gap-2">
+        <div className="px-5 py-3.5 flex items-center justify-between gap-2">
           <label className="iw-btn cursor-pointer">
             {t.importWave}
             <input

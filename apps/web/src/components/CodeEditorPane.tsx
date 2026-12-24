@@ -29,13 +29,13 @@ export function CodeEditorPane({ value, onChange, errors, theme }: Props) {
       {
         "&": {
           height: "100%",
-          fontSize: "12.5px",
+          fontSize: "13px",
           backgroundColor: "var(--surface)",
           color: "var(--ink)"
         },
         ".cm-scroller": {
           fontFamily: "var(--mono)",
-          lineHeight: "1.55"
+          lineHeight: "1.6"
         },
         ".cm-gutters": {
           backgroundColor: "var(--surface-subtle)",
@@ -66,12 +66,12 @@ export function CodeEditorPane({ value, onChange, errors, theme }: Props) {
     });
 
     const hlStyle = HighlightStyle.define([
-      { tag: tags.propertyName, color: theme === "dark" ? "#8bcac8" : "#205b6d", fontWeight: "600" },
-      { tag: tags.string, color: theme === "dark" ? "#a8cfc1" : "#3e6965" },
-      { tag: tags.number, color: theme === "dark" ? "#f0a368" : "#b45309" },
-      { tag: tags.bool, color: theme === "dark" ? "#d2b495" : "#765e4c" },
-      { tag: tags.comment, color: theme === "dark" ? "#7a99a1" : "#64748b", fontStyle: "italic" },
-      { tag: tags.punctuation, color: theme === "dark" ? "#9cbbc2" : "#506872" }
+      { tag: tags.propertyName, color: theme === "dark" ? "#38d9c0" : "#0b647a", fontWeight: "600" },
+      { tag: tags.string, color: theme === "dark" ? "#6ee7b7" : "#0d6e5b" },
+      { tag: tags.number, color: theme === "dark" ? "#f5b041" : "#b45309" },
+      { tag: tags.bool, color: theme === "dark" ? "#fb923c" : "#9a3412" },
+      { tag: tags.comment, color: theme === "dark" ? "#7a8494" : "#6b7280", fontStyle: "italic" },
+      { tag: tags.punctuation, color: theme === "dark" ? "#9199a6" : "#575b5f" }
     ]);
 
     const state = EditorState.create({
@@ -117,17 +117,14 @@ export function CodeEditorPane({ value, onChange, errors, theme }: Props) {
 
   return (
     <div className="flex flex-col h-full min-h-[380px]">
-      <div
-        ref={containerRef}
-        className="flex-1 overflow-auto rounded-md border border-[var(--line)]"
-      />
+      <div ref={containerRef} className="flex-1 overflow-auto" />
       {errors.length > 0 && (
         <div
-          className="mt-2 p-2.5 rounded-md text-xs font-mono-code"
+          className="px-3.5 py-2.5 border-t border-[var(--line)] iw-text-sm font-mono-code"
           style={{ background: "var(--danger-soft)", color: "var(--danger)" }}
         >
           {errors.map((e, i) => (
-            <div key={i}>• {e}</div>
+            <div key={i}>{e}</div>
           ))}
         </div>
       )}
