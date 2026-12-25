@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   WAVEFORM_LAYOUT,
+  computeRenderMaxTimeUs,
   renderWaveformSvg,
   type CompiledWaveform,
   type ScopeAlignment,
@@ -107,7 +108,8 @@ export function InteractiveCanvas({
     ]
   );
 
-  const maxT = Math.max(compiled.duration_us, 0.1);
+  // Sync 1:1 with renderWaveformSvg's unclipped post-pulse acoustic tail
+  const maxT = computeRenderMaxTimeUs(compiled, sim, { showAcoustic });
   const hasShared = compiled.mode === "shared-wall" && !!compiled.sharedWall;
   const hasTrigs = showTriggers && (hasShared || compiled.triggers.length > 0);
   const trigRows = hasTrigs ? (hasShared ? 3 : 0) + compiled.triggers.length : 0;
@@ -194,14 +196,14 @@ export function InteractiveCanvas({
 
   const readout = useMemo(() => {
     if (hoverTimeUs === null) return null;
-    const idx = Math.min(
-      compiled.t_us.length - 1,
-      Math.max(0, Math.round(hoverTimeUs / compiled.dt_us))
-    );
-    const pIdx = Math.min(sim.p_v_eq.length - 1, idx);
+    const rawIdx = Math.max(0, Math.round(hoverTimeUs / compiled.dt_us));
+    const idx = Math.min(compiled.t_us.length - 1, rawIdx);
+    const pIdx = Math.min(sim.p_v_eq.length - 1, rawIdx);
+    const inDriveWindow = hoverTimeUs <= compiled.duration_us + 1e-6;
+    const vVal = inDriveWindow ? compiled.v[idx] ?? compiled.baseline_v : compiled.baseline_v;
     const prevIdx = Math.max(0, idx - 1);
     const dvdt =
-      idx > prevIdx
+      inDriveWindow && idx > prevIdx
         ? (compiled.v[idx] - compiled.v[prevIdx]) / ((idx - prevIdx) * compiled.dt_us)
         : 0;
     let vMeas: number | null = null;
@@ -215,7 +217,7 @@ export function InteractiveCanvas({
     }
     return {
       t: hoverTimeUs,
-      v: compiled.v[idx] ?? 0,
+      v: vVal,
       dvdt,
       p: sim.p_v_eq[pIdx] ?? 0,
       q: sim.q_proxy[pIdx] ?? 0,
@@ -247,7 +249,7 @@ export function InteractiveCanvas({
             dangerouslySetInnerHTML={{ __html: svgMarkup }}
           />
 
-          {/* Interactive Overlay synced 1:1 via shared WAVEFORM_LAYOUT */}
+          {/* Interactive Overlay synced 1:1 via shared WAVEFORM_LAYOUT & computeRenderMaxTimeUs */}
           <svg
             className="absolute inset-0 w-full h-full pointer-events-none"
             viewBox={`0 0 ${W} ${totalH}`}
@@ -312,28 +314,32 @@ export function InteractiveCanvas({
             {hasShared &&
               showTriggers &&
               onToggleSharedBit &&
+              !hasGrayscale &&
               compiled.sharedWall &&
               (["activeOn", "inactive", "activeOff"] as const).map((trKey, rowIdx) => {
                 const sw = compiled.sharedWall!;
                 const ry = yTrigTop + 5 + rowIdx * triggerRowH;
-                const cellW = plotW / sw.nSamples;
-                return Array.from({ length: sw.nSamples }, (_, idx) => (
-                  <rect
-                    key={`${trKey}-${idx}`}
-                    x={padL + idx * cellW}
-                    y={ry}
-                    width={cellW}
-                    height={triggerRowH - 2}
-                    fill="transparent"
-                    className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSharedBit(trKey, idx);
-                    }}
-                  >
-                    <title>{`${trKey}[${idx}] (click to toggle)`}</title>
-                  </rect>
-                ));
+                return Array.from({ length: sw.nSamples }, (_, idx) => {
+                  const x0 = xOf(idx * sw.sclk_us);
+                  const x1 = xOf((idx + 1) * sw.sclk_us);
+                  return (
+                    <rect
+                      key={`${trKey}-${idx}`}
+                      x={x0}
+                      y={ry}
+                      width={Math.max(1.5, x1 - x0)}
+                      height={triggerRowH - 2}
+                      fill="transparent"
+                      className="pointer-events-auto cursor-pointer hover:fill-[var(--accent)] hover:opacity-15"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleSharedBit(trKey, idx);
+                      }}
+                    >
+                      <title>{`${trKey}[${idx}] (click to toggle)`}</title>
+                    </rect>
+                  );
+                });
               })}
           </svg>
         </div>
@@ -367,18 +373,25 @@ export function InteractiveCanvas({
             {compiled.mode === "pwl"
               ? hasGrayscale
                 ? lang === "zh"
-                  ? "悬停画布读取同步电声游标；上方可切换 GL0 至 GL3 槽位"
-                  : "Hover canvas for synchronized readout, or switch GL0 to GL3 above"
+                  ? "悬停画布读取同步电声游标；上方可切换多灰阶槽位"
+                  : "Hover canvas for synchronized readout, or switch grayscale levels above"
                 : lang === "zh"
                   ? "直接拖拽波形拐点调整时长与电压（按住 Shift 精细微调）"
                   : "Drag waveform breakpoints to adjust duration and voltage (hold Shift for fine steps)"
-              : lang === "zh"
-                ? "直接点击画布上方 b1/b2/b0 开关轨或左侧比特矩阵切换 0/1"
-                : "Click b1/b2/b0 switch tracks above or use the left bit matrix to toggle 0 and 1"}
+              : hasGrayscale
+                ? lang === "zh"
+                  ? "悬停画布读取共享壁声压与多灰阶对齐（RJH/LHJ）"
+                  : "Hover canvas to inspect shared-wall acoustics and RJH/LHJ alignment"
+                : lang === "zh"
+                  ? "直接点击画布上方 b1/b2/b0 开关轨或左侧比特矩阵切换 0/1"
+                  : "Click b1/b2/b0 switch tracks above or use the left bit matrix to toggle 0 and 1"}
           </span>
         )}
         <span className="text-[var(--muted)] shrink-0">
-          {compiled.mode === "pwl" ? "PWL" : "Shared-wall"} · {compiled.duration_us.toFixed(2)} µs
+          {compiled.mode === "pwl"
+            ? "PWL"
+            : `Shared-wall (${compiled.sharedWall?.alignment === "left-aligned" ? "LHJ" : "RJH"})`}{" "}
+          · {compiled.duration_us.toFixed(2)} µs
         </span>
       </div>
     </div>

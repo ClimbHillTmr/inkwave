@@ -6,10 +6,12 @@ import type {
   CompiledWaveform,
   InkWaveDocument,
   PwlSegment,
+  SharedWallAlignment,
   TriggerLane
 } from "./types.js";
 
 const DEFAULT_DT_US = 0.01;
+const MIN_STEP_TRANSITION_US = 0.001; // 1 ns physical floor for ideal instantaneous steps
 
 export function parseBitTrack(input: BitTrackInput): number[] {
   if (Array.isArray(input)) {
@@ -45,6 +47,33 @@ export function encodeBitTrackString(bits: number[]): string {
     prev = bit;
   }
   return out;
+}
+
+function assertEqualTrackLengths(
+  b1: number[],
+  b0: number[],
+  b2: number[],
+  contextLabel: string
+): number {
+  if (b1.length !== b0.length || b1.length !== b2.length) {
+    throw new Error(
+      `${contextLabel} track length mismatch: activeOn=${b1.length}, activeOff=${b0.length}, inactive=${b2.length}. All three shared-wall tracks must have equal length.`
+    );
+  }
+  if (b1.length === 0) {
+    throw new Error(`${contextLabel} tracks must have at least 1 sample`);
+  }
+  return b1.length;
+}
+
+function padBitsForAlignment(
+  bits: number[],
+  targetLen: number,
+  alignment: SharedWallAlignment
+): number[] {
+  if (bits.length >= targetLen) return bits;
+  const pad = new Array<number>(targetLen - bits.length).fill(0);
+  return alignment === "right-aligned" ? [...pad, ...bits] : [...bits, ...pad];
 }
 
 function resolvePwlSegments(
@@ -85,7 +114,13 @@ function resolvePwlSegments(
 
     const tStart = t;
     const tEnd = t + dur;
-    const slew = dur > 1e-12 ? dv / dur : 0;
+    // Instantaneous steps (dur <= 1e-12 with non-zero dV) must not bypass slew-rate DRC
+    const slew =
+      dur > 1e-12
+        ? dv / dur
+        : Math.abs(dv) > 1e-9
+          ? dv / MIN_STEP_TRANSITION_US
+          : 0;
     compiledSegs.push({
       index: i,
       tStart_us: tStart,
@@ -167,13 +202,17 @@ export function compileWaveform(
     let segmentsToCompile = doc.pwl.segments;
     let grayscaleTraces: CompiledGrayscaleTrace[] | undefined;
     let selectedGrayscale: string | undefined;
+    let maxGrayscaleSlots = 1;
+    let grayscaleCycleDuration_us: number | undefined;
 
     if (doc.grayscale && doc.grayscale.levels.length > 0 && doc.grayscale.slots.length > 0) {
       selectedGrayscale =
         options?.grayscaleLevel ?? doc.grayscale.selectedLevel ?? doc.grayscale.levels[0].level;
       const slotMap = new Map(doc.grayscale.slots.map((s) => [s.id, s]));
 
+      let maxDur = 0;
       grayscaleTraces = doc.grayscale.levels.map((lvl) => {
+        maxGrayscaleSlots = Math.max(maxGrayscaleSlots, lvl.activeSlots.length || 1);
         const segs: PwlSegment[] = [];
         for (const slotId of lvl.activeSlots) {
           const slot = slotMap.get(slotId);
@@ -183,6 +222,7 @@ export function compileWaveform(
         }
         const effective = segs.length > 0 ? segs : doc.pwl!.segments;
         const resolved = resolvePwlSegments(effective, baseline_v);
+        if (resolved.duration_us > maxDur) maxDur = resolved.duration_us;
         return {
           level: lvl.level,
           label: lvl.label,
@@ -190,6 +230,7 @@ export function compileWaveform(
           breakpoints: resolved.breakpoints
         };
       });
+      grayscaleCycleDuration_us = maxDur > 0 ? maxDur : undefined;
 
       const activeLvl =
         doc.grayscale.levels.find((l) => l.level === selectedGrayscale) ?? doc.grayscale.levels[0];
@@ -238,6 +279,8 @@ export function compileWaveform(
       segments: compiledSegs,
       grayscaleTraces,
       selectedGrayscale,
+      maxGrayscaleSlots,
+      grayscaleCycleDuration_us: grayscaleCycleDuration_us ?? duration_us,
       triggers,
       vMin,
       vMax,
@@ -256,67 +299,85 @@ export function compileWaveform(
   const sclk_us = sw.sclk_ns * 1e-3;
   const drive_v = sw.drive_v;
   const phaseCount = Math.max(1, Math.round(sw.phaseCount ?? 3));
+  const alignment: SharedWallAlignment = sw.alignment ?? "right-aligned";
 
   let b1 = parseBitTrack(sw.tracks.activeOn);
   let b0 = parseBitTrack(sw.tracks.activeOff);
   let b2 = parseBitTrack(sw.tracks.inactive);
+  assertEqualTrackLengths(b1, b0, b2, "Shared-wall base");
 
   let selectedGrayscale: string | undefined;
   let grayscaleTraces: CompiledGrayscaleTrace[] | undefined;
+  let maxGrayscaleSlots = 1;
+  let activeSlotCount = 1;
 
   if (doc.grayscale && doc.grayscale.levels.length > 0 && doc.grayscale.slots.length > 0) {
     selectedGrayscale =
       options?.grayscaleLevel ?? doc.grayscale.selectedLevel ?? doc.grayscale.levels[0].level;
     const slotMap = new Map(doc.grayscale.slots.map((s) => [s.id, s]));
 
-    const buildLevelBits = (activeSlotIds: string[]) => {
+    const buildLevelBits = (activeSlotIds: string[], levelName: string) => {
       const onBits: number[] = [];
       const offBits: number[] = [];
       const inactBits: number[] = [];
+      let usedSlots = 0;
       for (const sid of activeSlotIds) {
         const slot = slotMap.get(sid);
         if (!slot || !slot.activeOn || !slot.activeOff || !slot.inactive) continue;
-        onBits.push(...parseBitTrack(slot.activeOn));
-        offBits.push(...parseBitTrack(slot.activeOff));
-        inactBits.push(...parseBitTrack(slot.inactive));
+        const sOn = parseBitTrack(slot.activeOn);
+        const sOff = parseBitTrack(slot.activeOff);
+        const sIn = parseBitTrack(slot.inactive);
+        assertEqualTrackLengths(sOn, sOff, sIn, `Shared-wall grayscale slot '${sid}' (${levelName})`);
+        onBits.push(...sOn);
+        offBits.push(...sOff);
+        inactBits.push(...sIn);
+        usedSlots++;
       }
-      return { onBits, offBits, inactBits };
+      return { onBits, offBits, inactBits, usedSlots };
     };
 
-    grayscaleTraces = doc.grayscale.levels.map((lvl) => {
-      const { onBits, inactBits } = buildLevelBits(lvl.activeSlots);
-      const bps: Array<{ t_us: number; v: number }> = [];
-      for (let i = 0; i < Math.min(onBits.length, inactBits.length); i++) {
-        const vw = (onBits[i] - inactBits[i]) * drive_v;
-        bps.push({ t_us: i * sclk_us, v: vw });
-        bps.push({ t_us: (i + 1) * sclk_us, v: vw });
-      }
-      return {
-        level: lvl.level,
-        label: lvl.label,
-        isTickle: lvl.isTickle,
-        breakpoints: bps
-      };
+    const builtLevels = doc.grayscale.levels.map((lvl) => {
+      const built = buildLevelBits(lvl.activeSlots, lvl.level);
+      maxGrayscaleSlots = Math.max(maxGrayscaleSlots, built.usedSlots || 1);
+      return { lvl, built };
     });
 
-    const activeLvl =
-      doc.grayscale.levels.find((l) => l.level === selectedGrayscale) ?? doc.grayscale.levels[0];
-    selectedGrayscale = activeLvl.level;
-    const built = buildLevelBits(activeLvl.activeSlots);
-    if (built.onBits.length > 0) {
-      b1 = built.onBits;
-      b0 = built.offBits;
-      b2 = built.inactBits;
+    const totalFrameSamples = Math.max(
+      0,
+      ...builtLevels.map((entry) => entry.built.onBits.length)
+    );
+
+    if (totalFrameSamples > 0) {
+      grayscaleTraces = builtLevels.map(({ lvl, built }) => {
+        const paddedOn = padBitsForAlignment(built.onBits, totalFrameSamples, alignment);
+        const paddedInact = padBitsForAlignment(built.inactBits, totalFrameSamples, alignment);
+        const bps: Array<{ t_us: number; v: number }> = [];
+        for (let i = 0; i < totalFrameSamples; i++) {
+          const vw = (paddedOn[i] - paddedInact[i]) * drive_v;
+          bps.push({ t_us: i * sclk_us, v: vw });
+          bps.push({ t_us: (i + 1) * sclk_us, v: vw });
+        }
+        return {
+          level: lvl.level,
+          label: lvl.label,
+          isTickle: lvl.isTickle,
+          breakpoints: bps
+        };
+      });
+
+      const activeEntry =
+        builtLevels.find((e) => e.lvl.level === selectedGrayscale) ?? builtLevels[0];
+      selectedGrayscale = activeEntry.lvl.level;
+      if (activeEntry.built.onBits.length > 0) {
+        b1 = padBitsForAlignment(activeEntry.built.onBits, totalFrameSamples, alignment);
+        b0 = padBitsForAlignment(activeEntry.built.offBits, totalFrameSamples, alignment);
+        b2 = padBitsForAlignment(activeEntry.built.inactBits, totalFrameSamples, alignment);
+        activeSlotCount = Math.max(1, activeEntry.built.usedSlots);
+      }
     }
   }
 
-  const nSamples = Math.min(b1.length, b0.length, b2.length);
-  if (nSamples === 0) {
-    throw new Error("Shared-wall tracks must have at least 1 sample");
-  }
-  b1 = b1.slice(0, nSamples);
-  b0 = b0.slice(0, nSamples);
-  b2 = b2.slice(0, nSamples);
+  const nSamples = assertEqualTrackLengths(b1, b0, b2, "Shared-wall compiled");
 
   const vWallOn = b1.map((val, i) => (val - b2[i]) * drive_v);
   const vWallOff = b0.map((val, i) => (val - b2[i]) * drive_v);
@@ -395,6 +456,8 @@ export function compileWaveform(
     sclk_us,
     drive_v,
     phaseCount,
+    alignment,
+    slotCount: activeSlotCount,
     nSamples,
     b1_activeOn: b1,
     b0_activeOff: b0,
@@ -423,6 +486,8 @@ export function compileWaveform(
     sharedWall: swCompiled,
     grayscaleTraces,
     selectedGrayscale,
+    maxGrayscaleSlots,
+    grayscaleCycleDuration_us: duration_us,
     triggers,
     vMin: Math.min(...vWallOn),
     vMax: Math.max(...vWallOn),

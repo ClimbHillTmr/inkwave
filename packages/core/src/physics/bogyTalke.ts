@@ -1,4 +1,9 @@
-import type { BogyTalkeParams, CompiledWaveform, SimulationResult } from "../types.js";
+import type {
+  BogyTalkeParams,
+  CompiledWaveform,
+  OffChannelSimulation,
+  SimulationResult
+} from "../types.js";
 
 export const DEFAULT_BOGY_TALKE_PARAMS: BogyTalkeParams = {
   t_a_us: 2.2,
@@ -9,29 +14,93 @@ export const DEFAULT_BOGY_TALKE_PARAMS: BogyTalkeParams = {
   volume_scale_pl_per_v_us: 0.18
 };
 
-/**
- * 1D Bogy & Talke (1984) compressible acoustic cavity + inertial-capillary nozzle outflow model.
- * Unifies continuous PWL ramps and discrete shared-wall voltage steps via discrete dV impulses.
- */
-export function simulateBogyTalke1D(
-  compiled: CompiledWaveform,
-  paramsInput?: Partial<BogyTalkeParams>
-): SimulationResult {
-  const params: BogyTalkeParams = { ...DEFAULT_BOGY_TALKE_PARAMS, ...paramsInput };
+const MIN_SUBDROP_IMPULSE_V_US = 1e-4;
+
+function integrateNozzleOutflow(
+  tOut: Float64Array,
+  pOut: Float64Array,
+  dt: number,
+  tRelUs: number,
+  p_cap_v: number,
+  tau_n_us: number,
+  volScale: number
+): {
+  qOut: Float64Array;
+  volImpulse: number;
+  qPeak: number;
+  tJetUs: number;
+  subdropVolumesPl: number[];
+} {
+  const nSim = tOut.length;
+  const qOut = new Float64Array(nSim);
+  let q = 0;
+  let volImpulse = 0;
+  let currentLobeImpulse = 0;
+  let qPeak = 0;
+  let jetting = false;
+  let tJetUs = 0;
+  const subdropImpulses: number[] = [];
+
+  for (let k = 0; k < nSim; k++) {
+    if (tOut[k] < tRelUs) continue;
+    if (!jetting) {
+      if (pOut[k] > p_cap_v) {
+        jetting = true;
+      } else {
+        continue;
+      }
+    }
+    const drive = pOut[k] - p_cap_v;
+    q += (drive - q) * (dt / tau_n_us);
+    if (q > 0) {
+      qOut[k] = q;
+      const dImp = q * dt;
+      volImpulse += dImp;
+      currentLobeImpulse += dImp;
+      tJetUs += dt;
+      if (q > qPeak) qPeak = q;
+    } else {
+      if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
+        subdropImpulses.push(currentLobeImpulse);
+      }
+      currentLobeImpulse = 0;
+      q = 0;
+      jetting = false;
+    }
+  }
+  if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
+    subdropImpulses.push(currentLobeImpulse);
+  }
+
+  return {
+    qOut,
+    volImpulse,
+    qPeak,
+    tJetUs,
+    subdropVolumesPl: subdropImpulses.map((imp) => imp * volScale)
+  };
+}
+
+function computeBogyTalkePressure(
+  vSrc: Float64Array,
+  baseline_v: number,
+  duration_us: number,
+  dt: number,
+  params: BogyTalkeParams
+): {
+  tOut: Float64Array;
+  pOut: Float64Array;
+  impulses: Array<{ idx: number; amp: number }>;
+  tLastActive: number;
+} {
   const t_a_us = Math.max(0.05, params.t_a_us);
   const r_ref = Math.min(0.99, Math.max(0.01, params.r_ref));
-  const p_cap_v = Math.max(0.0, params.p_cap_v);
   const tau_n_us = Math.max(0.02, params.tau_n_us);
   const tau_r_us = Math.max(0.01, params.tau_r_us);
-  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
-
-  const dt = compiled.dt_us;
-  const vSrc = compiled.v;
   const nSrc = vSrc.length;
 
-  // Build voltage change impulses (outward deflection +dV -> negative cavity pressure -dV)
   const impulses: Array<{ idx: number; amp: number }> = [];
-  let prev = compiled.baseline_v;
+  let prev = baseline_v;
   for (let i = 0; i < nSrc; i++) {
     const dv = vSrc[i] - prev;
     if (Math.abs(dv) > 1e-9) {
@@ -39,45 +108,20 @@ export function simulateBogyTalke1D(
       prev = vSrc[i];
     }
   }
-  if (Math.abs(prev - compiled.baseline_v) > 1e-9) {
-    impulses.push({ idx: nSrc, amp: -(compiled.baseline_v - prev) });
+  if (Math.abs(prev - baseline_v) > 1e-9) {
+    impulses.push({ idx: nSrc, amp: -(baseline_v - prev) });
   }
 
-  // Extend simulation window slightly beyond waveform end to capture settling & outflow
-  const simEndUs = Math.max(compiled.duration_us + 2.0 * dt, compiled.duration_us + 1.5 * tau_n_us);
+  const tailExtendUs = Math.min(3.0, Math.max(2.0 * dt, 2.0 * tau_n_us, 0.75 * t_a_us));
+  const simEndUs = duration_us + tailExtendUs;
   const nSim = Math.max(nSrc, Math.floor(simEndUs / dt) + 1);
   const tOut = new Float64Array(nSim);
   const pOut = new Float64Array(nSim);
-  const qOut = new Float64Array(nSim);
 
   for (let k = 0; k < nSim; k++) {
     tOut[k] = k * dt;
   }
 
-  // Determine release time (first positive->return or negative->return transition after initial draw)
-  let tRelUs = 0;
-  if (compiled.mode === "pwl") {
-    const relSeg = compiled.segments.find(
-      (s) => s.phase === "release" || s.phase === "reinforce" || s.phase === "eject"
-    );
-    if (relSeg) {
-      tRelUs = relSeg.tStart_us;
-    } else if (impulses.length > 1) {
-      tRelUs = impulses[1].idx * dt;
-    }
-  } else {
-    // Shared-wall: first release after initial draw
-    let sawDraw = false;
-    for (let i = 0; i < nSrc; i++) {
-      if (vSrc[i] > 1e-6) sawDraw = true;
-      else if (sawDraw && vSrc[i] <= 1e-6) {
-        tRelUs = i * dt;
-        break;
-      }
-    }
-  }
-
-  // Superpose open-open cavity reflections m = 0..7
   for (const imp of impulses) {
     const te = imp.idx * dt;
     for (let m = 0; m < 8; m++) {
@@ -95,52 +139,90 @@ export function simulateBogyTalke1D(
     }
   }
 
-  // Meniscus capillary threshold + viscous-inertial nozzle outflow
-  let q = 0;
-  let volImpulse = 0;
-  let qPeak = 0;
-  let jetting = false;
-  let tJetUs = 0;
+  const tLastActive =
+    impulses.length > 0 ? impulses[impulses.length - 1].idx * dt : duration_us;
 
-  for (let k = 0; k < nSim; k++) {
-    if (tOut[k] < tRelUs) continue;
-    if (!jetting) {
-      if (pOut[k] > p_cap_v) {
-        jetting = true;
-      } else {
-        continue;
-      }
+  return { tOut, pOut, impulses, tLastActive };
+}
+
+/**
+ * 1D Bogy & Talke (1984) compressible acoustic cavity + inertial-capillary nozzle outflow model.
+ * Unifies continuous PWL ramps and discrete shared-wall voltage steps via discrete dV impulses.
+ * Accumulates outflow across all positive ejection lobes (multi-drop grayscale compatible).
+ */
+export function simulateBogyTalke1D(
+  compiled: CompiledWaveform,
+  paramsInput?: Partial<BogyTalkeParams>
+): SimulationResult {
+  const params: BogyTalkeParams = { ...DEFAULT_BOGY_TALKE_PARAMS, ...paramsInput };
+  const p_cap_v = Math.max(0.0, params.p_cap_v);
+  const tau_n_us = Math.max(0.02, params.tau_n_us);
+  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const dt = compiled.dt_us;
+  const vSrc = compiled.v;
+  const nSrc = vSrc.length;
+
+  const { tOut, pOut, impulses, tLastActive } = computeBogyTalkePressure(
+    vSrc,
+    compiled.baseline_v,
+    compiled.duration_us,
+    dt,
+    params
+  );
+
+  // Determine release time (first positive->return or negative->return transition after initial draw)
+  let tRelUs = 0;
+  if (compiled.mode === "pwl") {
+    const relSeg = compiled.segments.find(
+      (s) => s.phase === "release" || s.phase === "reinforce" || s.phase === "eject"
+    );
+    if (relSeg) {
+      tRelUs = relSeg.tStart_us;
+    } else if (impulses.length > 1) {
+      tRelUs = impulses[1].idx * dt;
     }
-    const drive = pOut[k] - p_cap_v;
-    q += (drive - q) * (dt / tau_n_us);
-    if (q > 0) {
-      qOut[k] = q;
-      volImpulse += q * dt;
-      tJetUs += dt;
-      if (q > qPeak) qPeak = q;
-    } else {
-      break;
+  } else {
+    let sawDraw = false;
+    for (let i = 0; i < nSrc; i++) {
+      if (vSrc[i] > 1e-6) sawDraw = true;
+      else if (sawDraw && vSrc[i] <= 1e-6) {
+        tRelUs = i * dt;
+        break;
+      }
     }
   }
 
-  // Peak pressure after release & residual oscillation RMS after last active edge
+  const { qOut, volImpulse, qPeak, tJetUs, subdropVolumesPl } = integrateNozzleOutflow(
+    tOut,
+    pOut,
+    dt,
+    tRelUs,
+    p_cap_v,
+    tau_n_us,
+    volScale
+  );
+
   let pPeak = 0;
-  for (let k = 0; k < nSim; k++) {
+  for (let k = 0; k < tOut.length; k++) {
     if (tOut[k] >= tRelUs && pOut[k] > pPeak) {
       pPeak = pOut[k];
     }
   }
-  const tLastActive =
-    impulses.length > 0 ? impulses[impulses.length - 1].idx * dt : compiled.duration_us;
+
   let sqSum = 0;
   let sqCount = 0;
-  for (let k = 0; k < nSim; k++) {
+  for (let k = 0; k < tOut.length; k++) {
     if (tOut[k] >= tLastActive) {
       sqSum += pOut[k] * pOut[k];
       sqCount++;
     }
   }
   const resRms = sqCount > 0 ? Math.sqrt(sqSum / sqCount) : 0;
+
+  let offChannel: OffChannelSimulation | undefined;
+  if (compiled.vOff) {
+    offChannel = simulateBogyTalkeOffChannel(compiled, params);
+  }
 
   return {
     engine: "bogy-talke-1d",
@@ -153,7 +235,69 @@ export function simulateBogyTalke1D(
     q_peak_proxy: qPeak,
     vol_impulse_v_us: volImpulse,
     drop_vol_pl: volImpulse * volScale,
+    subdrop_volumes_pl: subdropVolumesPl,
+    subdrop_count: subdropVolumesPl.length,
     t_jet_us: tJetUs,
-    residual_rms_v_eq: resRms
+    residual_rms_v_eq: resRms,
+    offChannel
+  };
+}
+
+export function simulateBogyTalkeOffChannel(
+  compiled: CompiledWaveform,
+  paramsInput?: Partial<BogyTalkeParams>
+): OffChannelSimulation {
+  const params: BogyTalkeParams = { ...DEFAULT_BOGY_TALKE_PARAMS, ...paramsInput };
+  const p_cap_v = Math.max(0.0, params.p_cap_v);
+  const tau_n_us = Math.max(0.02, params.tau_n_us);
+  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const vOff = compiled.vOff;
+
+  if (!vOff) {
+    return { p_peak_v_eq: 0, residual_rms_v_eq: 0, jetting_margin_v_eq: p_cap_v, drop_vol_pl: 0 };
+  }
+  let maxAbs = 0;
+  for (let i = 0; i < vOff.length; i++) {
+    const a = Math.abs(vOff[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  if (maxAbs < 1e-9) {
+    return { p_peak_v_eq: 0, residual_rms_v_eq: 0, jetting_margin_v_eq: p_cap_v, drop_vol_pl: 0 };
+  }
+
+  const { tOut, pOut, tLastActive } = computeBogyTalkePressure(
+    vOff,
+    0,
+    compiled.duration_us,
+    compiled.dt_us,
+    params
+  );
+
+  // Check full window (t >= 0) so immediate negative-wall squeeze pulses are caught
+  let pPeak = 0;
+  let sqSum = 0;
+  let sqCount = 0;
+  for (let k = 0; k < tOut.length; k++) {
+    if (pOut[k] > pPeak) pPeak = pOut[k];
+    if (tOut[k] >= tLastActive) {
+      sqSum += pOut[k] * pOut[k];
+      sqCount++;
+    }
+  }
+  const outflow = integrateNozzleOutflow(
+    tOut,
+    pOut,
+    compiled.dt_us,
+    0,
+    p_cap_v,
+    tau_n_us,
+    volScale
+  );
+
+  return {
+    p_peak_v_eq: pPeak,
+    residual_rms_v_eq: sqCount > 0 ? Math.sqrt(sqSum / sqCount) : 0,
+    jetting_margin_v_eq: p_cap_v - pPeak,
+    drop_vol_pl: outflow.volImpulse * volScale
   };
 }

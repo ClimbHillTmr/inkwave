@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   SYNTHETIC_CALIBRATION_CSV,
+  parseInkWaveJson5,
+  type BuiltinPreset,
+  type CalibrationDatasetPlugin,
   type CalibrationResult,
   type InkWaveDocument,
   type PhysicsEngineId
@@ -10,6 +13,8 @@ import type { WorkerResponse } from "../workers/sim.worker.js";
 
 interface Props {
   doc: InkWaveDocument;
+  datasets: CalibrationDatasetPlugin[];
+  presets: BuiltinPreset[];
   lang: Lang;
   onApplyParams?: (
     engine: PhysicsEngineId,
@@ -18,10 +23,14 @@ interface Props {
   ) => void;
 }
 
-export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
+export function CalibrationPanel({ doc, datasets, presets, lang, onApplyParams }: Props) {
   const t = DICT[lang];
-  const [csvText, setCsvText] = useState(SYNTHETIC_CALIBRATION_CSV);
+  const [selectedDatasetId, setSelectedDatasetId] = useState<string>(
+    datasets[0]?.id ?? "synthetic-demo-12pt"
+  );
+  const [csvText, setCsvText] = useState(datasets[0]?.csv ?? SYNTHETIC_CALIBRATION_CSV);
   const [engine, setEngine] = useState<PhysicsEngineId>(doc.physics?.engine ?? "bogy-talke-1d");
+  const [fitTauN, setFitTauN] = useState(true);
   const [progress, setProgress] = useState(0);
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<CalibrationResult | null>(null);
@@ -31,11 +40,24 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
   const workerRef = useRef<Worker | null>(null);
   const reqIdRef = useRef(0);
 
-  const initWorker = () => {
+  // Build optional waveform_id lookup map from all registered presets (enables multi-topology fitting!)
+  const waveformsById = useMemo(() => {
+    const map: Record<string, InkWaveDocument> = {};
+    for (const preset of presets) {
+      const parsed = parseInkWaveJson5(preset.json5);
+      if (parsed.ok && parsed.doc) {
+        map[preset.id] = parsed.doc;
+      }
+    }
+    return map;
+  }, [presets]);
+
+  const initWorker = useCallback(() => {
     const w = new Worker(new URL("../workers/sim.worker.ts", import.meta.url), { type: "module" });
     workerRef.current = w;
     w.onmessage = (ev: MessageEvent<WorkerResponse>) => {
       const msg = ev.data;
+      if (msg.id !== reqIdRef.current) return;
       if (msg.type === "calibrateProgress") {
         setProgress(msg.pct);
       } else if (msg.type === "calibrateResult") {
@@ -47,42 +69,64 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
         setRunning(false);
       }
     };
-  };
+  }, []);
 
-  useEffect(() => {
-    initWorker();
-    if (workerRef.current) {
+  const dispatchCalibration = useCallback(
+    (
+      targetDoc: InkWaveDocument,
+      targetCsv: string,
+      targetEngine: PhysicsEngineId,
+      targetFitTauN: boolean
+    ) => {
+      if (!workerRef.current) initWorker();
+      if (!workerRef.current) return;
       setRunning(true);
+      setErr(null);
+      setProgress(0);
       workerRef.current.postMessage({
         id: ++reqIdRef.current,
         type: "calibrate",
-        doc,
-        csvText: SYNTHETIC_CALIBRATION_CSV,
-        engine: doc.physics?.engine ?? "bogy-talke-1d"
+        doc: targetDoc,
+        csvText: targetCsv,
+        engine: targetEngine,
+        fitTauN: targetFitTauN,
+        waveformsById
       });
-    }
+    },
+    [initWorker, waveformsById]
+  );
+
+  useEffect(() => {
+    initWorker();
     return () => {
       workerRef.current?.terminate();
       workerRef.current = null;
     };
-  }, []);
+  }, [initWorker]);
+
+  // Keep engine synced & refresh calibration cleanly when active document changes
+  useEffect(() => {
+    const nextEngine = doc.physics?.engine ?? "bogy-talke-1d";
+    setEngine(nextEngine);
+    dispatchCalibration(doc, csvText, nextEngine, fitTauN);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc]);
+
+  const handleSelectDataset = (id: string) => {
+    setSelectedDatasetId(id);
+    const found = datasets.find((d) => d.id === id);
+    if (found) {
+      setCsvText(found.csv);
+      dispatchCalibration(doc, found.csv, engine, fitTauN);
+    }
+  };
 
   const runCal = () => {
-    if (!workerRef.current) initWorker();
-    if (!workerRef.current) return;
-    setRunning(true);
-    setErr(null);
-    setProgress(0);
-    workerRef.current.postMessage({
-      id: ++reqIdRef.current,
-      type: "calibrate",
-      doc,
-      csvText,
-      engine
-    });
+    dispatchCalibration(doc, csvText, engine, fitTauN);
   };
 
   const cancelCal = () => {
+    reqIdRef.current++;
     workerRef.current?.terminate();
     workerRef.current = null;
     setRunning(false);
@@ -103,14 +147,30 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2.5 tabular-nums">
-      {/* Top Row: Side-by-Side CSV Source & 3-Column RMSE Benchmark (fits single screen cleanly) */}
+      {/* Top Row: Side-by-Side CSV Source & 3-Column RMSE Benchmark */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 shrink-0">
         <div className="lg:col-span-6 iw-card p-3 space-y-2 iw-text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className="iw-btn" onClick={() => setCsvText(SYNTHETIC_CALIBRATION_CSV)}>
-                {t.calLoadDemo}
-              </button>
+              {datasets.length > 1 ? (
+                <select
+                  className="iw-input max-w-[190px] truncate"
+                  aria-label={t.calDataset}
+                  value={selectedDatasetId}
+                  onChange={(e) => handleSelectDataset(e.target.value)}
+                >
+                  {datasets.map((ds) => (
+                    <option key={ds.id} value={ds.id}>
+                      {lang === "zh" && ds.nameZh ? ds.nameZh : ds.name}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <button className="iw-btn" onClick={() => setCsvText(SYNTHETIC_CALIBRATION_CSV)}>
+                  {t.calLoadDemo}
+                </button>
+              )}
+
               <label className="iw-btn cursor-pointer">
                 {lang === "zh" ? "上传 CSV" : "Upload CSV"}
                 <input
@@ -123,6 +183,7 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                   }}
                 />
               </label>
+
               <select
                 className="iw-input"
                 value={engine}
@@ -131,7 +192,18 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                 <option value="bogy-talke-1d">Bogy-Talke 1D</option>
                 <option value="lem-helmholtz">Helmholtz LEM</option>
               </select>
+
+              <label className="inline-flex items-center gap-1 text-[var(--muted)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  className="accent-[var(--accent)]"
+                  checked={fitTauN}
+                  onChange={(e) => setFitTauN(e.target.checked)}
+                />
+                <span>{t.calFitTauN}</span>
+              </label>
             </div>
+
             <div className="flex items-center gap-1.5">
               {running && (
                 <button className="iw-btn" onClick={cancelCal}>
@@ -165,27 +237,19 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
                     <span key={k}>
                       {idx > 0 && <span className="mr-2">·</span>}
                       {k === "t_a_us" ? (
-                        <>
-                          T<sub>a</sub>={v}µs
-                        </>
+                        <>T<sub>a</sub>={v}µs</>
                       ) : k === "r_ref" ? (
-                        <>
-                          r<sub>ref</sub>={v}
-                        </>
+                        <>r<sub>ref</sub>={v}</>
                       ) : k === "p_cap_v" ? (
-                        <>
-                          P<sub>cap</sub>={v}V
-                        </>
+                        <>P<sub>cap</sub>={v}V</>
+                      ) : k === "tau_n_us" ? (
+                        <>τ<sub>n</sub>={v}µs</>
                       ) : k === "f_res_khz" ? (
-                        <>
-                          f<sub>res</sub>={v}kHz
-                        </>
+                        <>f<sub>res</sub>={v}kHz</>
                       ) : k === "zeta" ? (
                         <>ζ={v}</>
                       ) : (
-                        <>
-                          {k}={v}
-                        </>
+                        <>{k}={v}</>
                       )}
                     </span>
                   ))}
@@ -227,7 +291,7 @@ export function CalibrationPanel({ doc, lang, onApplyParams }: Props) {
         </div>
       </div>
 
-      {/* Bottom Row: Flex-Adaptive Unboxed Parity & Residual Plots with Zero-Layout-Shift Readout */}
+      {/* Bottom Row: Parity & Residual Plots */}
       {result && (
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div className="iw-card p-3.5 flex flex-col min-h-0">

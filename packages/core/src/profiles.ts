@@ -12,6 +12,8 @@ export const DEFAULT_HEAD_PROFILES: HeadProfile[] = [
     minSegment_us: 0.2,
     capacitance_nf: 12,
     phaseCount: 1,
+    nominalDropClass_pl: 2.5,
+    defaultTargetDpi: 600,
     defaultPhysics: {
       engine: "bogy-talke-1d",
       dt_us: 0.01,
@@ -47,6 +49,9 @@ export const DEFAULT_HEAD_PROFILES: HeadProfile[] = [
     maxTotalEdges: 12,
     minMarginSamples: 1,
     forbidConcurrentActInact: true,
+    nominalDropClass_pl: 3.0,
+    defaultTargetDpi: 360,
+    offChannelWarnRatio: 0.85,
     defaultPhysics: {
       engine: "bogy-talke-1d",
       dt_us: 0.01,
@@ -79,6 +84,8 @@ export const DEFAULT_HEAD_PROFILES: HeadProfile[] = [
     minSegment_us: 0.5,
     capacitance_nf: 25,
     phaseCount: 1,
+    nominalDropClass_pl: 10.0,
+    defaultTargetDpi: 300,
     defaultPhysics: {
       engine: "lem-helmholtz",
       dt_us: 0.02,
@@ -111,6 +118,8 @@ export const DEFAULT_HEAD_PROFILES: HeadProfile[] = [
     minSegment_us: 0.1,
     capacitance_nf: 10,
     phaseCount: 1,
+    nominalDropClass_pl: 5.0,
+    defaultTargetDpi: 360,
     defaultPhysics: {
       engine: "bogy-talke-1d",
       dt_us: 0.01,
@@ -129,6 +138,82 @@ export const DEFAULT_HEAD_PROFILES: HeadProfile[] = [
         p_cap_v: 22,
         tau_n_us: 0.6,
         volume_scale_pl_per_v_us: 0.25
+      }
+    }
+  },
+  {
+    id: "generic-shared-wall-fine",
+    name: "Generic Fine-Drop Shared-Wall (~1 pL Class)",
+    nameZh: "通用微滴共享壁喷头（~1 pL 级）",
+    architecture: "shared-wall",
+    vMin_v: -28,
+    vMax_v: 28,
+    maxSlew_v_per_us: 200,
+    minSegment_us: 0.14,
+    capacitance_nf: 14,
+    phaseCount: 3,
+    maxTotalEdges: 12,
+    minMarginSamples: 1,
+    forbidConcurrentActInact: true,
+    nominalDropClass_pl: 1.0,
+    defaultTargetDpi: 360,
+    offChannelWarnRatio: 0.85,
+    defaultPhysics: {
+      engine: "bogy-talke-1d",
+      dt_us: 0.01,
+      bogyTalke: {
+        t_a_us: 1.8,
+        r_ref: 0.72,
+        p_cap_v: 16.5,
+        tau_n_us: 0.4,
+        tau_r_us: 0.12,
+        volume_scale_pl_per_v_us: 0.04
+      },
+      lem: {
+        f_res_khz: 175,
+        zeta: 0.17,
+        gain: 1.5,
+        p_cap_v: 16.5,
+        tau_n_us: 0.4,
+        volume_scale_pl_per_v_us: 0.04
+      }
+    }
+  },
+  {
+    id: "generic-shared-wall-mid",
+    name: "Generic Mid-Drop Shared-Wall (~6 pL Class)",
+    nameZh: "通用中滴共享壁喷头（~6 pL 级）",
+    architecture: "shared-wall",
+    vMin_v: -32,
+    vMax_v: 32,
+    maxSlew_v_per_us: 180,
+    minSegment_us: 0.16,
+    capacitance_nf: 22,
+    phaseCount: 3,
+    maxTotalEdges: 14,
+    minMarginSamples: 1,
+    forbidConcurrentActInact: true,
+    nominalDropClass_pl: 6.0,
+    defaultTargetDpi: 360,
+    offChannelWarnRatio: 0.85,
+    defaultPhysics: {
+      engine: "bogy-talke-1d",
+      dt_us: 0.01,
+      bogyTalke: {
+        t_a_us: 2.5,
+        r_ref: 0.74,
+        p_cap_v: 15.0,
+        tau_n_us: 0.55,
+        tau_r_us: 0.15,
+        volume_scale_pl_per_v_us: 0.12
+      },
+      lem: {
+        f_res_khz: 135,
+        zeta: 0.18,
+        gain: 1.55,
+        p_cap_v: 15.0,
+        tau_n_us: 0.55,
+        volume_scale_pl_per_v_us: 0.12
       }
     }
   }

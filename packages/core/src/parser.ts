@@ -1,4 +1,5 @@
 import JSON5 from "json5";
+import { parseBitTrack } from "./compiler.js";
 import type { InkWaveDocument } from "./types.js";
 
 export interface ParseResult {
@@ -19,6 +20,29 @@ export function parseInkWaveJson5(source: string): ParseResult {
     return { ok: false, errors: [`JSON5 syntax error: ${msg}`] };
   }
   return validateDocument(raw);
+}
+
+function validateBitTrackField(
+  val: unknown,
+  pathLabel: string,
+  errors: string[]
+): number | null {
+  if (typeof val !== "string" && !Array.isArray(val)) {
+    errors.push(`'${pathLabel}' must be a string or bit array`);
+    return null;
+  }
+  try {
+    const bits = parseBitTrack(val as string | number[]);
+    if (bits.length === 0) {
+      errors.push(`'${pathLabel}' must contain at least 1 sample`);
+      return 0;
+    }
+    return bits.length;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    errors.push(`'${pathLabel}': ${msg}`);
+    return null;
+  }
 }
 
 export function validateDocument(raw: unknown): ParseResult {
@@ -61,6 +85,9 @@ export function validateDocument(raw: unknown): ParseResult {
           if (hasDur && (s.dur_us as number) < 0) {
             errors.push(`pwl.segments[${idx}].dur_us must be >= 0`);
           }
+          if (!hasDur && hasSlew && Math.abs(s.slew_v_per_us as number) < 1e-9) {
+            errors.push(`pwl.segments[${idx}].slew_v_per_us must be non-zero`);
+          }
         }
       });
     }
@@ -76,17 +103,49 @@ export function validateDocument(raw: unknown): ParseResult {
       if (typeof sw.drive_v !== "number" || !Number.isFinite(sw.drive_v) || sw.drive_v <= 0) {
         errors.push("'sharedWall.drive_v' must be > 0");
       }
+      if (
+        sw.alignment !== undefined &&
+        sw.alignment !== "right-aligned" &&
+        sw.alignment !== "left-aligned"
+      ) {
+        errors.push("'sharedWall.alignment' must be 'right-aligned' or 'left-aligned'");
+      }
       const tracks = sw.tracks as Record<string, unknown> | undefined;
       if (!tracks || typeof tracks !== "object") {
         errors.push("Missing 'sharedWall.tracks'");
       } else {
-        for (const key of ["activeOn", "activeOff", "inactive"] as const) {
-          const val = tracks[key];
-          if (typeof val !== "string" && !Array.isArray(val)) {
-            errors.push(`'sharedWall.tracks.${key}' must be a string or bit array`);
-          }
+        const lenOn = validateBitTrackField(tracks.activeOn, "sharedWall.tracks.activeOn", errors);
+        const lenOff = validateBitTrackField(tracks.activeOff, "sharedWall.tracks.activeOff", errors);
+        const lenInact = validateBitTrackField(tracks.inactive, "sharedWall.tracks.inactive", errors);
+        if (
+          lenOn !== null &&
+          lenOff !== null &&
+          lenInact !== null &&
+          (lenOn !== lenOff || lenOn !== lenInact)
+        ) {
+          errors.push(
+            `Shared-wall track length mismatch: activeOn=${lenOn}, activeOff=${lenOff}, inactive=${lenInact}`
+          );
         }
       }
+    }
+
+    const gs = obj.grayscale as Record<string, unknown> | undefined;
+    if (gs && typeof gs === "object" && Array.isArray(gs.slots)) {
+      gs.slots.forEach((slotRaw, idx) => {
+        if (!slotRaw || typeof slotRaw !== "object") return;
+        const slot = slotRaw as Record<string, unknown>;
+        if (slot.activeOn !== undefined || slot.activeOff !== undefined || slot.inactive !== undefined) {
+          const lOn = validateBitTrackField(slot.activeOn, `grayscale.slots[${idx}].activeOn`, errors);
+          const lOff = validateBitTrackField(slot.activeOff, `grayscale.slots[${idx}].activeOff`, errors);
+          const lIn = validateBitTrackField(slot.inactive, `grayscale.slots[${idx}].inactive`, errors);
+          if (lOn !== null && lOff !== null && lIn !== null && (lOn !== lOff || lOn !== lIn)) {
+            errors.push(
+              `grayscale.slots[${idx}] track length mismatch: activeOn=${lOn}, activeOff=${lOff}, inactive=${lIn}`
+            );
+          }
+        }
+      });
     }
   }
   if (errors.length > 0) {

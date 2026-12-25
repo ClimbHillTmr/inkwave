@@ -17,45 +17,62 @@ export function parseOscilloscopeCsv(csvText: string, sourceName = "scope.csv"):
     const line = raw.trim();
     if (!line) continue;
 
-    // Inspect metadata/header hints
+    // Inspect metadata/header hints before checking numeric rows
     const lower = line.toLowerCase();
-    if (lower.includes("horizontal units") && lower.includes(",s")) {
-      timeScaleToUs = 1e6;
-      detectedTimeUnit = "s";
-    } else if (lower.includes("(ns)") || lower.includes("t_ns")) {
-      timeScaleToUs = 1e-3;
-      detectedTimeUnit = "ns";
-    } else if (lower.includes("(ms)") || lower.includes("t_ms")) {
-      timeScaleToUs = 1e3;
-      detectedTimeUnit = "ms";
-    } else if (lower.includes("(s)") || lower === "time,ch1" || lower.startsWith("time,")) {
-      // Heuristic updated below if values look like seconds (< 1e-3)
-      if (lower.includes("(s)")) {
-        timeScaleToUs = 1e6;
-        detectedTimeUnit = "s";
+    const parts = line.split(",").map((p) => p.trim());
+    const maybeT = parts.length >= 2 ? Number(parts[0]) : NaN;
+    const maybeV = parts.length >= 2 ? Number(parts[1]) : NaN;
+    const isNumericRow = parts.length >= 2 && Number.isFinite(maybeT) && Number.isFinite(maybeV);
+
+    if (!isNumericRow) {
+      if (lower.includes("horizontal units")) {
+        const unitCol = (parts[1] ?? "").toLowerCase();
+        if (unitCol === "s" || unitCol === "sec") {
+          timeScaleToUs = 1e6;
+          detectedTimeUnit = "s";
+        } else if (unitCol === "ms") {
+          timeScaleToUs = 1e3;
+          detectedTimeUnit = "ms";
+        } else if (unitCol === "ns") {
+          timeScaleToUs = 1e-3;
+          detectedTimeUnit = "ns";
+        } else if (unitCol === "us" || unitCol === "µs") {
+          timeScaleToUs = 1;
+          detectedTimeUnit = "us";
+        }
+      } else {
+        const col0 = (parts[0] ?? "").toLowerCase();
+        const col1 = (parts[1] ?? "").toLowerCase();
+        if (/\(ns\)|\bt_ns\b/.test(col0)) {
+          timeScaleToUs = 1e-3;
+          detectedTimeUnit = "ns";
+        } else if (/\(ms\)|\bt_ms\b/.test(col0)) {
+          timeScaleToUs = 1e3;
+          detectedTimeUnit = "ms";
+        } else if (/\(us\)|\(µs\)|\bt_us\b/.test(col0)) {
+          timeScaleToUs = 1;
+          detectedTimeUnit = "us";
+        } else if (/\(s\)|\(sec\)|\bt_s\b/.test(col0)) {
+          timeScaleToUs = 1e6;
+          detectedTimeUnit = "s";
+        }
+        if (/\(mv\)|\bv_mv\b/.test(col1) || lower.includes("vertical units,mv")) {
+          voltScaleToV = 1e-3;
+          detectedVoltageUnit = "mV";
+        }
       }
-    }
-    if (lower.includes("(mv)") || lower.includes("v_mv")) {
-      voltScaleToV = 1e-3;
-      detectedVoltageUnit = "mV";
+      continue;
     }
 
-    // Check if row starts with two numeric columns
-    const parts = line.split(",").map((p) => p.trim());
-    if (parts.length < 2) continue;
-    const tNum = Number(parts[0]);
-    const vNum = Number(parts[1]);
-    if (Number.isFinite(tNum) && Number.isFinite(vNum)) {
-      tVals.push(tNum);
-      vVals.push(vNum);
-    }
+    tVals.push(maybeT);
+    vVals.push(maybeV);
   }
 
   if (tVals.length < 3) {
     throw new Error("Oscilloscope CSV must contain at least 3 numeric (time, voltage) rows");
   }
 
-  // Auto-detect seconds if time span is tiny (< 1e-2) and unit wasn't explicitly ns/ms/us
+  // Auto-detect seconds if time span is tiny (< 1e-2) and unit wasn't explicitly set
   const spanRaw = Math.abs(tVals[tVals.length - 1] - tVals[0]);
   if (detectedTimeUnit === "us" && spanRaw > 0 && spanRaw < 1e-2) {
     timeScaleToUs = 1e6;
@@ -125,16 +142,45 @@ export function evaluateScopeAlignment(
   };
 }
 
-export function alignScopeTrace(compiled: CompiledWaveform, trace: ScopeTrace): ScopeAlignment {
+function estimateOptimalDvOffset(
+  compiled: CompiledWaveform,
+  trace: ScopeTrace,
+  dt_shift_us: number
+): number {
+  let diffSum = 0;
+  let count = 0;
+  const step = Math.max(1, Math.floor(compiled.t_us.length / 400));
+  for (let i = 0; i < compiled.t_us.length; i += step) {
+    const tk = compiled.t_us[i];
+    const meas = interpolateTraceAt(trace.t_us, trace.v, tk - dt_shift_us);
+    if (meas === null) continue;
+    diffSum += compiled.v[i] - meas;
+    count++;
+  }
+  return count > 0 ? diffSum / count : 0;
+}
+
+export function alignScopeTrace(
+  compiled: CompiledWaveform,
+  trace: ScopeTrace,
+  options?: { estimateDcOffset?: boolean }
+): ScopeAlignment {
+  const estimateDcOffset = options?.estimateDcOffset ?? true;
   const scopeSpan = trace.t_us[trace.t_us.length - 1] - trace.t_us[0];
   const minShift = -scopeSpan * 0.5;
   const maxShift = compiled.duration_us * 0.5;
   const steps = 60;
-  let best = evaluateScopeAlignment(compiled, trace, 0, 0);
+
+  const evalShift = (shift: number): ScopeAlignment => {
+    const dv = estimateDcOffset ? estimateOptimalDvOffset(compiled, trace, shift) : 0;
+    return evaluateScopeAlignment(compiled, trace, shift, dv);
+  };
+
+  let best = evalShift(0);
 
   for (let i = 0; i <= steps; i++) {
     const shift = minShift + ((maxShift - minShift) * i) / steps;
-    const cand = evaluateScopeAlignment(compiled, trace, shift, 0);
+    const cand = evalShift(shift);
     if (cand.overlapCount >= 10 && cand.rmse_v < best.rmse_v) {
       best = cand;
     }
@@ -143,10 +189,14 @@ export function alignScopeTrace(compiled: CompiledWaveform, trace: ScopeTrace): 
   const fineRadius = (maxShift - minShift) / steps;
   for (let i = -10; i <= 10; i++) {
     const shift = best.dt_shift_us + (fineRadius * i) / 10;
-    const cand = evaluateScopeAlignment(compiled, trace, shift, 0);
+    const cand = evalShift(shift);
     if (cand.overlapCount >= 10 && cand.rmse_v < best.rmse_v) {
       best = cand;
     }
   }
-  return best;
+  return {
+    ...best,
+    dt_shift_us: Number(best.dt_shift_us.toFixed(4)),
+    dv_offset_v: Number(best.dv_offset_v.toFixed(4))
+  };
 }

@@ -17,3 +17,4 @@ export * from "./bogyTalke.js";
 export * from "./lem.js";
 export * from "./sweep.js";
 export * from "./calibrate.js";
+export * from "./fluidics.js";

@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BUILTIN_PRESETS,
-  DEFAULT_HEAD_PROFILES,
   SYNTHETIC_SCOPE_CSV,
   alignScopeTrace,
   compileWaveform,
+  createRegistry,
   encodeBitTrackString,
-  getHeadProfileById,
   parseBitTrack,
   parseInkWaveJson5,
   parseOscilloscopeCsv,
@@ -15,11 +14,14 @@ import {
   runPhysicsSimulation,
   serializeInkWaveJson5,
   type CompiledWaveform,
+  type DrcReport,
   type HeadProfile,
   type InkWaveDocument,
+  type InkWavePluginPack,
   type PhysicsEngineId,
   type ScopeAlignment,
   type ScopeTrace,
+  type SimulationResult,
   type SvgSkinId
 } from "@inkwave/core";
 import {
@@ -28,6 +30,7 @@ import {
   GitCompare,
   Layers,
   Moon,
+  Package,
   Redo2,
   SlidersHorizontal,
   Sun,
@@ -37,12 +40,14 @@ import { CodeEditorPane } from "./components/CodeEditorPane.js";
 import { CalibrationPanel } from "./components/CalibrationPanel.js";
 import { DrcIssuesCard, DrcMetricsStrip } from "./components/DrcPanel.js";
 import { ExportModal } from "./components/ExportModal.js";
+import { FluidicsPanel } from "./components/FluidicsPanel.js";
 import { InteractiveCanvas } from "./components/InteractiveCanvas.js";
 import { ParamFormPane } from "./components/ParamFormPane.js";
 import { PiezoSchematicWidget } from "./components/PiezoSchematicWidget.js";
 import { ScopeOverlayModal } from "./components/ScopeOverlayModal.js";
 import { SweepPanel } from "./components/SweepPanel.js";
 import { DICT, type Lang } from "./i18n/dict.js";
+import { loadStartupPluginPacks } from "./pluginLoader.js";
 import { decodeStateFromHash } from "./utils/urlShare.js";
 
 function detectInitialLang(): Lang {
@@ -58,9 +63,26 @@ function detectInitialLang(): Lang {
   return "en";
 }
 
+interface SafePipelineResult {
+  compiled: CompiledWaveform;
+  sim: SimulationResult;
+  drcReport: DrcReport;
+  runtimeError: string | null;
+}
+
 export function App() {
+  const registryRef = useRef(createRegistry());
+  const [registryRev, setRegistryRev] = useState(0);
+  const [pluginErrors, setPluginErrors] = useState<string[]>([]);
+
   const initialHashText = useMemo(() => decodeStateFromHash(window.location.hash), []);
   const [rawText, setRawText] = useState<string>(initialHashText ?? BUILTIN_PRESETS[0].json5);
+  const rawTextRef = useRef(rawText);
+  rawTextRef.current = rawText;
+
+  const [selectedPresetId, setSelectedPresetId] = useState<string>(
+    initialHashText ? "" : BUILTIN_PRESETS[0].id
+  );
   const [history, setHistory] = useState<string[]>([initialHashText ?? BUILTIN_PRESETS[0].json5]);
   const [histIdx, setHistIdx] = useState<number>(0);
 
@@ -70,7 +92,9 @@ export function App() {
   });
   const [lang, setLang] = useState<Lang>(detectInitialLang);
   const [leftTab, setLeftTab] = useState<"code" | "form">("code");
-  const [mainTab, setMainTab] = useState<"workbench" | "sweep" | "calibrate">("workbench");
+  const [mainTab, setMainTab] = useState<"workbench" | "sweep" | "calibrate" | "fluidics">(
+    "workbench"
+  );
 
   const [skinOverride, setSkinOverride] = useState<SvgSkinId | null>(null);
   const [showTriggers, setShowTriggers] = useState(true);
@@ -79,7 +103,6 @@ export function App() {
   const [showGrayscaleOverlay, setShowGrayscaleOverlay] = useState(true);
   const [hoverTimeUs, setHoverTimeUs] = useState<number | null>(null);
 
-  const [customProfiles, setCustomProfiles] = useState<HeadProfile[]>([]);
   const [grayscaleLevel, setGrayscaleLevel] = useState<string | undefined>(undefined);
   const [ghostOverlay, setGhostOverlay] = useState<CompiledWaveform | null>(null);
   const [scopeOverlay, setScopeOverlay] = useState<{
@@ -88,6 +111,51 @@ export function App() {
   } | null>(null);
   const [showScopeModal, setShowScopeModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+
+  // Load startup zero-fork plugin packs (window global, VITE_PLUGIN_PACK_ENDPOINT, ?pluginPack=)
+  useEffect(() => {
+    let active = true;
+    loadStartupPluginPacks().then(({ packs, errors }) => {
+      if (!active) return;
+      if (packs.length > 0) {
+        for (const pack of packs) {
+          try {
+            registryRef.current.registerPluginPack(pack);
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err));
+          }
+        }
+        setRegistryRev((r) => r + 1);
+      }
+      if (errors.length > 0) {
+        setPluginErrors(errors);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const allProfiles = useMemo(
+    () => registryRef.current.getAllHeadProfiles(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registryRev]
+  );
+  const allPresets = useMemo(
+    () => registryRef.current.getAllPresets(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registryRev]
+  );
+  const allDatasets = useMemo(
+    () => registryRef.current.getAllCalibrationDatasets(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registryRev]
+  );
+  const activePluginPacks = useMemo(
+    () => registryRef.current.listPluginPacks(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registryRev]
+  );
 
   const t = DICT[lang];
   const effectiveSkin: SvgSkinId = skinOverride ?? (theme === "dark" ? "dark-slides" : "nature-light");
@@ -110,8 +178,12 @@ export function App() {
   }, [lang]);
 
   const commitText = useCallback(
-    (next: string) => {
+    (next: string, presetId: string | null = "") => {
+      rawTextRef.current = next;
       setRawText(next);
+      if (presetId !== null) {
+        setSelectedPresetId(presetId);
+      }
       setHistory((prev) => {
         const sliced = prev.slice(0, histIdx + 1);
         if (sliced[sliced.length - 1] === next) return sliced;
@@ -130,14 +202,18 @@ export function App() {
     if (!canUndo) return;
     const nextIdx = histIdx - 1;
     setHistIdx(nextIdx);
+    rawTextRef.current = history[nextIdx];
     setRawText(history[nextIdx]);
+    setSelectedPresetId("");
   }, [canUndo, histIdx, history]);
 
   const redo = useCallback(() => {
     if (!canRedo) return;
     const nextIdx = histIdx + 1;
     setHistIdx(nextIdx);
+    rawTextRef.current = history[nextIdx];
     setRawText(history[nextIdx]);
+    setSelectedPresetId("");
   }, [canRedo, histIdx, history]);
 
   useEffect(() => {
@@ -162,7 +238,7 @@ export function App() {
   const parsed = useMemo(() => parseInkWaveJson5(rawText), [rawText]);
   const [lastValidDoc, setLastValidDoc] = useState<InkWaveDocument>(() => {
     const first = parseInkWaveJson5(initialHashText ?? BUILTIN_PRESETS[0].json5);
-    return first.doc!;
+    return first.doc ?? parseInkWaveJson5(BUILTIN_PRESETS[0].json5).doc!;
   });
 
   useEffect(() => {
@@ -172,28 +248,45 @@ export function App() {
   }, [parsed]);
 
   const activeDoc = parsed.ok && parsed.doc ? parsed.doc : lastValidDoc;
-  const allProfiles = useMemo(
-    () => [...DEFAULT_HEAD_PROFILES, ...customProfiles],
-    [customProfiles]
-  );
   const activeProfile = useMemo(
-    () => getHeadProfileById(activeDoc.headProfileId, customProfiles),
-    [activeDoc.headProfileId, customProfiles]
-  );
-
-  const compiled = useMemo(
-    () => compileWaveform(activeDoc, { grayscaleLevel }),
-    [activeDoc, grayscaleLevel]
+    () => registryRef.current.getHeadProfile(activeDoc.headProfileId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeDoc.headProfileId, registryRev]
   );
   const effectivePhysics = activeDoc.physics ?? activeProfile.defaultPhysics;
-  const sim = useMemo(
-    () => runPhysicsSimulation(compiled, effectivePhysics),
-    [compiled, effectivePhysics]
+
+  // Crash-safe compile + simulate + DRC pipeline (prevents blank screen on malformed inputs)
+  const lastGoodPipelineRef = useRef<SafePipelineResult | null>(null);
+  const pipeline = useMemo<SafePipelineResult>(() => {
+    try {
+      const compiled = compileWaveform(activeDoc, { grayscaleLevel });
+      const sim = runPhysicsSimulation(compiled, effectivePhysics);
+      const drcReport = runDrc(compiled, activeProfile, sim, {
+        customRules: registryRef.current.drcRules
+      });
+      const okRes: SafePipelineResult = { compiled, sim, drcReport, runtimeError: null };
+      lastGoodPipelineRef.current = okRes;
+      return okRes;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (lastGoodPipelineRef.current) {
+        return { ...lastGoodPipelineRef.current, runtimeError: msg };
+      }
+      const fallbackDoc = parseInkWaveJson5(BUILTIN_PRESETS[0].json5).doc!;
+      const fallbackComp = compileWaveform(fallbackDoc);
+      const fallbackSim = runPhysicsSimulation(fallbackComp, fallbackDoc.physics);
+      const fallbackDrc = runDrc(fallbackComp, activeProfile, fallbackSim);
+      return { compiled: fallbackComp, sim: fallbackSim, drcReport: fallbackDrc, runtimeError: msg };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDoc, grayscaleLevel, effectivePhysics, activeProfile, registryRev]);
+
+  const { compiled, sim, drcReport, runtimeError } = pipeline;
+  const editorErrors = useMemo(
+    () => (runtimeError ? [...parsed.errors, `Compile error: ${runtimeError}`] : parsed.errors),
+    [parsed.errors, runtimeError]
   );
-  const drcReport = useMemo(
-    () => runDrc(compiled, activeProfile, sim),
-    [compiled, activeProfile, sim]
-  );
+
   const drcErrorSegments = useMemo(
     () =>
       drcReport.issues
@@ -204,27 +297,44 @@ export function App() {
 
   const handleDragSegment = (segIndex: number, nextDurUs: number, nextToV: number) => {
     if (activeDoc.mode !== "pwl" || !activeDoc.pwl) return;
+    const origSeg = activeDoc.pwl.segments[segIndex];
+    if (!origSeg) return;
     const nextDoc = structuredClone(activeDoc);
     const seg = nextDoc.pwl!.segments[segIndex];
-    if (!seg) return;
+    const usesSlew = typeof origSeg.dur_us !== "number" && typeof origSeg.slew_v_per_us === "number";
+
     seg.to_v = nextToV;
-    if (seg.kind !== "step") {
-      seg.dur_us = nextDurUs;
-      delete seg.slew_v_per_us;
-    }
     let nextTxt = patchJson5Number(
-      rawText,
+      rawTextRef.current,
       { kind: "segment", index: segIndex, field: "to_v", value: nextToV },
       nextDoc
     );
     if (seg.kind !== "step") {
-      nextTxt = patchJson5Number(
-        nextTxt,
-        { kind: "segment", index: segIndex, field: "dur_us", value: nextDurUs },
-        nextDoc
-      );
+      if (usesSlew) {
+        const prevV =
+          segIndex === 0
+            ? activeDoc.pwl.baseline_v ?? 0
+            : compiled.segments[segIndex - 1]?.vEnd ?? activeDoc.pwl.baseline_v ?? 0;
+        const nextSlew = Math.max(1, Math.abs(nextToV - prevV) / Math.max(0.05, nextDurUs));
+        seg.slew_v_per_us = Number(nextSlew.toFixed(2));
+        nextTxt = patchJson5Number(
+          nextTxt,
+          { kind: "segment", index: segIndex, field: "slew_v_per_us", value: seg.slew_v_per_us },
+          nextDoc
+        );
+      } else {
+        seg.dur_us = nextDurUs;
+        delete seg.slew_v_per_us;
+        nextTxt = patchJson5Number(
+          nextTxt,
+          { kind: "segment", index: segIndex, field: "dur_us", value: nextDurUs },
+          nextDoc
+        );
+      }
     }
+    rawTextRef.current = nextTxt;
     setRawText(nextTxt);
+    setSelectedPresetId("");
   };
 
   const handleToggleSharedBit = (
@@ -253,7 +363,7 @@ export function App() {
           t_a_us: bestParams.t_a_us ?? 2.2,
           r_ref: bestParams.r_ref ?? 0.72,
           p_cap_v: bestParams.p_cap_v ?? 15,
-          tau_n_us: next.physics?.bogyTalke?.tau_n_us ?? 0.45,
+          tau_n_us: bestParams.tau_n_us ?? next.physics?.bogyTalke?.tau_n_us ?? 0.45,
           tau_r_us: next.physics?.bogyTalke?.tau_r_us ?? 0.12,
           volume_scale_pl_per_v_us: avgScale
         }
@@ -267,7 +377,7 @@ export function App() {
           zeta: bestParams.zeta ?? 0.18,
           gain: next.physics?.lem?.gain ?? 1.6,
           p_cap_v: bestParams.p_cap_v ?? 15,
-          tau_n_us: next.physics?.lem?.tau_n_us ?? 0.45,
+          tau_n_us: bestParams.tau_n_us ?? next.physics?.lem?.tau_n_us ?? 0.45,
           volume_scale_pl_per_v_us: avgScale
         }
       };
@@ -276,16 +386,44 @@ export function App() {
     setMainTab("workbench");
   };
 
+  const handleApplyTaFromFluidics = (taUs: number) => {
+    const next = structuredClone(activeDoc);
+    const prevBt = next.physics?.bogyTalke ?? activeProfile.defaultPhysics.bogyTalke!;
+    next.physics = {
+      ...next.physics,
+      engine: "bogy-talke-1d",
+      bogyTalke: { ...prevBt, t_a_us: Number(taUs.toFixed(3)) }
+    };
+    commitText(serializeInkWaveJson5(next));
+  };
+
   const handleUpdateDocFromForm = (nextDoc: InkWaveDocument) => {
     commitText(serializeInkWaveJson5(nextDoc));
   };
 
+  const handleImportProfile = (prof: HeadProfile) => {
+    registryRef.current.registerHeadProfile(prof);
+    setRegistryRev((r) => r + 1);
+  };
+
+  const handleImportPluginPack = (pack: InkWavePluginPack) => {
+    registryRef.current.registerPluginPack(pack);
+    setRegistryRev((r) => r + 1);
+    setPluginErrors([]);
+  };
+
+  const handleUnloadPluginPack = (packId: string) => {
+    registryRef.current.unregisterPluginPack(packId);
+    setRegistryRev((r) => r + 1);
+  };
+
   const loadPreset = (id: string) => {
-    const p = BUILTIN_PRESETS.find((item) => item.id === id);
+    if (!id) return;
+    const p = allPresets.find((item) => item.id === id);
     if (!p) return;
     setGrayscaleLevel(undefined);
     setGhostOverlay(null);
-    commitText(p.json5);
+    commitText(p.json5, p.id);
 
     if (id === "scope-overlay-demo") {
       const parsedPreset = parseInkWaveJson5(p.json5);
@@ -305,12 +443,13 @@ export function App() {
   const navTabs = [
     { id: "workbench", label: t.tabWorkbench },
     { id: "sweep", label: t.tabSweep },
-    { id: "calibrate", label: t.tabCalibrate }
+    { id: "calibrate", label: t.tabCalibrate },
+    { id: "fluidics", label: t.tabFluidics }
   ] as const;
 
   return (
     <div className="min-h-screen iw-viewport-shell flex flex-col">
-      {/* Single-line Desktop Navigation (Brand Wordmark + Primary View Tabs + Actions) */}
+      {/* Single-line Desktop Navigation */}
       <header
         className="sticky top-0 z-30 border-b border-[var(--line)] backdrop-blur-md shrink-0"
         style={{ background: "var(--header-bg)" }}
@@ -329,7 +468,6 @@ export function App() {
               </strong>
             </div>
 
-            {/* Primary View Tabs inline on desktop (gemini-frontend-design single-line nav) */}
             <nav className="hidden lg:flex items-center gap-5 pl-4 border-l border-[var(--line)]">
               {navTabs.map((tab) => (
                 <button
@@ -346,12 +484,15 @@ export function App() {
 
           <div className="flex items-center gap-1.5 min-w-0 justify-end">
             <select
-              className="iw-input w-[112px] sm:w-auto sm:max-w-[235px] truncate"
+              className="iw-input w-[116px] sm:w-auto sm:max-w-[245px] truncate"
               aria-label={t.presets}
+              value={selectedPresetId}
               onChange={(e) => loadPreset(e.target.value)}
-              defaultValue={BUILTIN_PRESETS[0].id}
             >
-              {BUILTIN_PRESETS.map((p) => (
+              {selectedPresetId === "" && (
+                <option value="">{lang === "zh" ? "自定义 / 已编辑" : "Custom / edited"}</option>
+              )}
+              {allPresets.map((p) => (
                 <option key={p.id} value={p.id}>
                   {lang === "zh" ? p.titleZh : p.title}
                 </option>
@@ -396,7 +537,7 @@ export function App() {
           </div>
         </div>
 
-        {/* Mobile/Tablet View Switcher (< 1024px only) */}
+        {/* Mobile/Tablet View Switcher (< 1024px) */}
         <nav className="lg:hidden border-t border-[var(--line)] bg-[var(--surface)] overflow-x-auto">
           <div className="px-3 sm:px-4 flex items-center gap-5 whitespace-nowrap">
             {navTabs.map((tab) => (
@@ -411,9 +552,48 @@ export function App() {
             ))}
           </div>
         </nav>
+
+        {/* Active Zero-Fork External Plugin Pack Notice Banner */}
+        {(activePluginPacks.length > 0 || pluginErrors.length > 0) && (
+          <div className="border-t border-[var(--line)] bg-[var(--surface-subtle)] px-3 sm:px-4 py-1 iw-text-sm">
+            <div className="max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                {activePluginPacks.map((pack) => (
+                  <span
+                    key={pack.id}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+                  >
+                    <Package size={12} />
+                    <span>
+                      {t.pluginActive}: {pack.name}
+                      {pack.version ? ` v${pack.version}` : ""}
+                    </span>
+                    {pack.notice && (
+                      <span className="text-[var(--ink-secondary)] font-normal">
+                        · {pack.notice}
+                      </span>
+                    )}
+                    <button
+                      className="ml-1 text-[var(--muted)] hover:text-[var(--danger)]"
+                      onClick={() => handleUnloadPluginPack(pack.id)}
+                      title="Unload plugin pack"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+                {pluginErrors.map((e, i) => (
+                  <span key={i} className="text-[var(--danger)]">
+                    {e}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
-      {/* Single-Viewport Main Workspace */}
+      {/* Main Workspace */}
       <main className="flex-1 min-h-0 max-w-[1520px] w-full mx-auto px-3 sm:px-4 py-2.5 flex flex-col">
         {mainTab === "workbench" && (
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch">
@@ -439,7 +619,9 @@ export function App() {
                     </button>
                   </div>
                   <span className="iw-text-sm text-[var(--muted)]">
-                    {activeDoc.mode === "shared-wall" ? "Shared-wall" : "PWL"}
+                    {activeDoc.mode === "shared-wall"
+                      ? `Shared-wall (${activeDoc.sharedWall?.alignment === "left-aligned" ? "LHJ" : "RJH"})`
+                      : "PWL"}
                   </span>
                 </div>
 
@@ -447,8 +629,8 @@ export function App() {
                   {leftTab === "code" ? (
                     <CodeEditorPane
                       value={rawText}
-                      onChange={commitText}
-                      errors={parsed.errors}
+                      onChange={(next) => commitText(next, "")}
+                      errors={editorErrors}
                       theme={theme}
                     />
                   ) : (
@@ -456,7 +638,8 @@ export function App() {
                       doc={activeDoc}
                       onUpdateDoc={handleUpdateDocFromForm}
                       profiles={allProfiles}
-                      onImportProfile={(prof) => setCustomProfiles((p) => [...p, prof])}
+                      onImportProfile={handleImportProfile}
+                      onImportPluginPack={handleImportPluginPack}
                       grayscaleLevel={grayscaleLevel}
                       onChangeGrayscaleLevel={setGrayscaleLevel}
                       lang={lang}
@@ -468,10 +651,9 @@ export function App() {
               <DrcIssuesCard report={drcReport} lang={lang} />
             </section>
 
-            {/* Right Column: Adaptive Waveform Stage + Hardware Cutaway + Bottom-Aligned 5-KPI Strip */}
+            {/* Right Column: Adaptive Waveform Stage + Cutaway + Bottom-Aligned 5-KPI Strip */}
             <section className="lg:col-span-7 flex flex-col min-h-0 gap-2.5">
               <div className="flex-1 min-h-[360px] lg:min-h-0 iw-card overflow-hidden flex flex-col">
-                {/* Single-Row Instrument Control Bar */}
                 <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] shrink-0">
                   <div className="iw-segmented">
                     <button
@@ -525,7 +707,6 @@ export function App() {
                   </div>
                 </div>
 
-                {/* Compact Grayscale Bar */}
                 {hasGrayscale && activeDoc.grayscale && (
                   <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface-subtle)] iw-text-sm shrink-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -556,7 +737,6 @@ export function App() {
                   </div>
                 )}
 
-                {/* Flush Unboxed Waveform Stage */}
                 <div
                   className="flex-1 min-h-0 flex flex-col"
                   style={{ backgroundColor: stageBg }}
@@ -576,7 +756,7 @@ export function App() {
                     hoverTimeUs={hoverTimeUs}
                     onHoverTime={setHoverTimeUs}
                     onDragSegment={handleDragSegment}
-                    onDragEnd={() => commitText(rawText)}
+                    onDragEnd={() => commitText(rawTextRef.current, "")}
                     onToggleSharedBit={handleToggleSharedBit}
                   />
                 </div>
@@ -601,14 +781,24 @@ export function App() {
         )}
 
         {mainTab === "calibrate" && (
-          <CalibrationPanel doc={activeDoc} lang={lang} onApplyParams={handleApplyFittedParams} />
+          <CalibrationPanel
+            doc={activeDoc}
+            datasets={allDatasets}
+            presets={allPresets}
+            lang={lang}
+            onApplyParams={handleApplyFittedParams}
+          />
+        )}
+
+        {mainTab === "fluidics" && (
+          <FluidicsPanel lang={lang} onApplyTaUs={handleApplyTaFromFluidics} />
         )}
       </main>
 
       {/* Compact Single-Line Safety & Clean-Room Footer */}
       <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-1.5 px-4 iw-text-sm text-[var(--muted)] shrink-0">
         <div className="max-w-[1520px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-1">
-          <span>MIT License · InkWave v0.2.0 Clean-Room Open-Source Project</span>
+          <span>MIT License · InkWave v0.3.0 Clean-Room Open-Source Project</span>
           <span className="truncate max-w-full">{t.disclaimer}</span>
         </div>
       </footer>
@@ -636,7 +826,7 @@ export function App() {
           showGrayscaleOverlay={showGrayscaleOverlay}
           ghostOverlay={ghostOverlay}
           scopeOverlay={scopeOverlay}
-          onImportJson5={(txt) => commitText(txt)}
+          onImportJson5={(txt) => commitText(txt, "")}
           onClose={() => setShowExportModal(false)}
         />
       )}

@@ -1,4 +1,9 @@
-import type { CompiledWaveform, LemParams, SimulationResult } from "../types.js";
+import type {
+  CompiledWaveform,
+  LemParams,
+  OffChannelSimulation,
+  SimulationResult
+} from "../types.js";
 
 export const DEFAULT_LEM_PARAMS: LemParams = {
   f_res_khz: 180,
@@ -9,39 +14,34 @@ export const DEFAULT_LEM_PARAMS: LemParams = {
   volume_scale_pl_per_v_us: 0.18
 };
 
-/**
- * Lumped Element Model (Helmholtz RLC acoustic-fluidic cavity) integrated with RK4 in float64:
- *   p'' + 2 * zeta * w0 * p' + w0^2 * p = -gain * w0 * dV/dt
- */
-export function simulateHelmholtzLEM(
-  compiled: CompiledWaveform,
-  paramsInput?: Partial<LemParams>
-): SimulationResult {
-  const params: LemParams = { ...DEFAULT_LEM_PARAMS, ...paramsInput };
+const MIN_SUBDROP_IMPULSE_V_US = 1e-4;
+
+function integrateLemPressure(
+  vSrc: Float64Array,
+  duration_us: number,
+  dt: number,
+  params: LemParams
+): { tOut: Float64Array; pOut: Float64Array; lastActiveIdx: number } {
   const f_res_khz = Math.max(10, Math.min(2000, params.f_res_khz));
   const zeta = Math.max(0.01, Math.min(1.5, params.zeta));
   const gain = Math.max(0.05, params.gain);
-  const p_cap_v = Math.max(0, params.p_cap_v);
   const tau_n_us = Math.max(0.02, params.tau_n_us);
-  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
 
   const w0 = 2 * Math.PI * (f_res_khz * 1e-3); // rad / us
-  const dt = compiled.dt_us;
-  const vSrc = compiled.v;
+  const periodUs = 1000 / f_res_khz;
   const nSrc = vSrc.length;
 
-  const simEndUs = Math.max(compiled.duration_us + 2.0 * dt, compiled.duration_us + 1.5 * tau_n_us);
+  const tailExtendUs = Math.min(3.0, Math.max(2.0 * dt, 2.0 * tau_n_us, 0.5 * periodUs));
+  const simEndUs = duration_us + tailExtendUs;
   const nSim = Math.max(nSrc, Math.floor(simEndUs / dt) + 1);
   const tOut = new Float64Array(nSim);
   const pOut = new Float64Array(nSim);
-  const qOut = new Float64Array(nSim);
 
   const getDvDt = (k: number): number => {
     if (k <= 0 || k >= nSrc) return 0;
     return (vSrc[k] - vSrc[k - 1]) / dt;
   };
 
-  // Sub-step RK4 if w0 * dt is large
   const subSteps = Math.max(1, Math.ceil((w0 * dt) / 0.05));
   const h = dt / subSteps;
 
@@ -74,6 +74,97 @@ export function simulateHelmholtzLEM(
     }
   }
 
+  return { tOut, pOut, lastActiveIdx };
+}
+
+function integrateLemOutflow(
+  tOut: Float64Array,
+  pOut: Float64Array,
+  dt: number,
+  tRelUs: number,
+  p_cap_v: number,
+  tau_n_us: number,
+  volScale: number
+): {
+  qOut: Float64Array;
+  volImpulse: number;
+  qPeak: number;
+  tJetUs: number;
+  pPeak: number;
+  subdropVolumesPl: number[];
+} {
+  const nSim = tOut.length;
+  const qOut = new Float64Array(nSim);
+  let q = 0;
+  let volImpulse = 0;
+  let currentLobeImpulse = 0;
+  let qPeak = 0;
+  let jetting = false;
+  let tJetUs = 0;
+  let pPeak = 0;
+  const subdropImpulses: number[] = [];
+
+  for (let k = 0; k < nSim; k++) {
+    if (tOut[k] < tRelUs) continue;
+    if (pOut[k] > pPeak) pPeak = pOut[k];
+    if (!jetting) {
+      if (pOut[k] > p_cap_v) {
+        jetting = true;
+      } else {
+        continue;
+      }
+    }
+    const drive = pOut[k] - p_cap_v;
+    q += (drive - q) * (dt / tau_n_us);
+    if (q > 0) {
+      qOut[k] = q;
+      const dImp = q * dt;
+      volImpulse += dImp;
+      currentLobeImpulse += dImp;
+      tJetUs += dt;
+      if (q > qPeak) qPeak = q;
+    } else {
+      if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
+        subdropImpulses.push(currentLobeImpulse);
+      }
+      currentLobeImpulse = 0;
+      q = 0;
+      jetting = false;
+    }
+  }
+  if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
+    subdropImpulses.push(currentLobeImpulse);
+  }
+
+  return {
+    qOut,
+    volImpulse,
+    qPeak,
+    tJetUs,
+    pPeak,
+    subdropVolumesPl: subdropImpulses.map((imp) => imp * volScale)
+  };
+}
+
+/**
+ * Lumped Element Model (Helmholtz RLC acoustic-fluidic cavity) integrated with RK4 in float64:
+ *   p'' + 2 * zeta * w0 * p' + w0^2 * p = -gain * w0 * dV/dt
+ * Accumulates outflow across all positive ejection lobes (multi-drop grayscale compatible).
+ */
+export function simulateHelmholtzLEM(
+  compiled: CompiledWaveform,
+  paramsInput?: Partial<LemParams>
+): SimulationResult {
+  const params: LemParams = { ...DEFAULT_LEM_PARAMS, ...paramsInput };
+  const p_cap_v = Math.max(0, params.p_cap_v);
+  const tau_n_us = Math.max(0.02, params.tau_n_us);
+  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const dt = compiled.dt_us;
+  const vSrc = compiled.v;
+  const nSrc = vSrc.length;
+
+  const { tOut, pOut, lastActiveIdx } = integrateLemPressure(vSrc, compiled.duration_us, dt, params);
+
   let tRelUs = 0;
   if (compiled.mode === "pwl") {
     const relSeg = compiled.segments.find(
@@ -91,42 +182,28 @@ export function simulateHelmholtzLEM(
     }
   }
 
-  let q = 0;
-  let volImpulse = 0;
-  let qPeak = 0;
-  let jetting = false;
-  let tJetUs = 0;
-  let pPeak = 0;
-
-  for (let k = 0; k < nSim; k++) {
-    if (tOut[k] < tRelUs) continue;
-    if (pOut[k] > pPeak) pPeak = pOut[k];
-    if (!jetting) {
-      if (pOut[k] > p_cap_v) {
-        jetting = true;
-      } else {
-        continue;
-      }
-    }
-    const drive = pOut[k] - p_cap_v;
-    q += (drive - q) * (dt / tau_n_us);
-    if (q > 0) {
-      qOut[k] = q;
-      volImpulse += q * dt;
-      tJetUs += dt;
-      if (q > qPeak) qPeak = q;
-    } else {
-      break;
-    }
-  }
+  const { qOut, volImpulse, qPeak, tJetUs, pPeak, subdropVolumesPl } = integrateLemOutflow(
+    tOut,
+    pOut,
+    dt,
+    tRelUs,
+    p_cap_v,
+    tau_n_us,
+    volScale
+  );
 
   let sqSum = 0;
   let sqCount = 0;
-  for (let k = lastActiveIdx; k < nSim; k++) {
+  for (let k = lastActiveIdx; k < tOut.length; k++) {
     sqSum += pOut[k] * pOut[k];
     sqCount++;
   }
   const resRms = sqCount > 0 ? Math.sqrt(sqSum / sqCount) : 0;
+
+  let offChannel: OffChannelSimulation | undefined;
+  if (compiled.vOff) {
+    offChannel = simulateHelmholtzLemOffChannel(compiled, params);
+  }
 
   return {
     engine: "lem-helmholtz",
@@ -139,8 +216,56 @@ export function simulateHelmholtzLEM(
     q_peak_proxy: qPeak,
     vol_impulse_v_us: volImpulse,
     drop_vol_pl: volImpulse * volScale,
+    subdrop_volumes_pl: subdropVolumesPl,
+    subdrop_count: subdropVolumesPl.length,
     t_jet_us: tJetUs,
-    residual_rms_v_eq: resRms
+    residual_rms_v_eq: resRms,
+    offChannel
+  };
+}
+
+export function simulateHelmholtzLemOffChannel(
+  compiled: CompiledWaveform,
+  paramsInput?: Partial<LemParams>
+): OffChannelSimulation {
+  const params: LemParams = { ...DEFAULT_LEM_PARAMS, ...paramsInput };
+  const p_cap_v = Math.max(0, params.p_cap_v);
+  const tau_n_us = Math.max(0.02, params.tau_n_us);
+  const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const vOff = compiled.vOff;
+
+  if (!vOff) {
+    return { p_peak_v_eq: 0, residual_rms_v_eq: 0, jetting_margin_v_eq: p_cap_v, drop_vol_pl: 0 };
+  }
+  let maxAbs = 0;
+  for (let i = 0; i < vOff.length; i++) {
+    const a = Math.abs(vOff[i]);
+    if (a > maxAbs) maxAbs = a;
+  }
+  if (maxAbs < 1e-9) {
+    return { p_peak_v_eq: 0, residual_rms_v_eq: 0, jetting_margin_v_eq: p_cap_v, drop_vol_pl: 0 };
+  }
+
+  const { tOut, pOut, lastActiveIdx } = integrateLemPressure(
+    vOff,
+    compiled.duration_us,
+    compiled.dt_us,
+    params
+  );
+
+  const outflow = integrateLemOutflow(tOut, pOut, compiled.dt_us, 0, p_cap_v, tau_n_us, volScale);
+  let sqSum = 0;
+  let sqCount = 0;
+  for (let k = lastActiveIdx; k < tOut.length; k++) {
+    sqSum += pOut[k] * pOut[k];
+    sqCount++;
+  }
+
+  return {
+    p_peak_v_eq: outflow.pPeak,
+    residual_rms_v_eq: sqCount > 0 ? Math.sqrt(sqSum / sqCount) : 0,
+    jetting_margin_v_eq: p_cap_v - outflow.pPeak,
+    drop_vol_pl: outflow.volImpulse * volScale
   };
 }
 

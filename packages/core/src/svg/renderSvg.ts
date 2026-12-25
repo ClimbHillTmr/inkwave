@@ -32,6 +32,24 @@ export const WAVEFORM_LAYOUT = {
 } as const;
 
 /**
+ * Computes the shared panoramic X-axis upper time bound (µs).
+ * Extends through the acoustic post-pulse settling & outflow tail when `sim` is displayed.
+ */
+export function computeRenderMaxTimeUs(
+  compiled: CompiledWaveform,
+  sim?: SimulationResult | null,
+  options?: Pick<RenderOptions, "showAcoustic" | "extendAcousticTail">
+): number {
+  const showAcoustic = (options?.showAcoustic ?? true) && !!sim;
+  const extendTail = options?.extendAcousticTail ?? true;
+  let maxT = Math.max(compiled.duration_us, 0.1);
+  if (showAcoustic && extendTail && sim && sim.t_us.length > 0) {
+    maxT = Math.max(maxT, sim.t_us[sim.t_us.length - 1]);
+  }
+  return maxT;
+}
+
+/**
  * Subtractive panoramic SVG waveform renderer aligned with google-gemini/demolab `research-visuals`:
  * - Uniform flat ground, zero panel boxes, zero gradients, zero raw underscore slugs
  * - Panoramic proportions for single-screen desktop instrument display and publication figures
@@ -76,7 +94,8 @@ export function renderWaveformSvg(
   const totalH =
     yDriveTop + drivePanelH + (acousticPanelH > 0 ? gap + acousticPanelH : 0) + bottomAxisH;
 
-  const maxT = Math.max(compiled.duration_us, 0.1);
+  const maxT = computeRenderMaxTimeUs(compiled, sim, options);
+  const isTailExtended = maxT > compiled.duration_us + 1e-6;
   const xOf = (t_us: number) => padL + (Math.max(0, Math.min(maxT * 1.05, t_us)) / maxT) * plotW;
 
   const out: string[] = [];
@@ -88,9 +107,11 @@ export function renderWaveformSvg(
 
   // Single declarative heading + concise tabular summary
   const titleText = options.titleOverride ?? compiled.name;
+  const alignTag =
+    compiled.sharedWall?.alignment === "left-aligned" ? "LHJ" : "RJH";
   const subLabel =
     compiled.mode === "shared-wall" && compiled.sharedWall
-      ? `Shared-wall · SClk ${compiled.sharedWall.sclk_ns} ns · ${compiled.sharedWall.drive_v} V`
+      ? `Shared-wall (${alignTag}) · SClk ${compiled.sharedWall.sclk_ns} ns · ${compiled.sharedWall.drive_v} V`
       : `PWL · ${compiled.duration_us.toFixed(2)} µs · ${compiled.vMin.toFixed(1)} to ${compiled.vMax.toFixed(1)} V`;
   out.push(
     `<text x="${padL}" y="21" font-size="14" font-weight="700" letter-spacing="-0.02em" fill="${skin.ink}">${esc(titleText)}</text>`
@@ -119,6 +140,13 @@ export function renderWaveformSvg(
     );
     out.push(
       `<text x="${x}" y="${yGridBottom + 15}" text-anchor="middle" font-size="11" fill="${skin.muted}">${Number(t.toFixed(2))}</text>`
+    );
+  }
+  // Subtle end-of-drive boundary hairline when post-pulse settling tail is displayed
+  if (isTailExtended) {
+    const xEnd = xOf(compiled.duration_us).toFixed(1);
+    out.push(
+      `<line x1="${xEnd}" y1="${yDriveTop}" x2="${xEnd}" y2="${yGridBottom}" stroke="${skin.axis}" stroke-width="1" stroke-dasharray="3 3" opacity="0.55"/>`
     );
   }
   out.push(
@@ -306,11 +334,16 @@ export function renderWaveformSvg(
     .map((bp, i) => `${i === 0 ? "M" : "L"} ${xOf(bp.t_us).toFixed(1)} ${yV(bp.v).toFixed(1)}`)
     .join(" ");
   const yZero = yV(compiled.baseline_v);
-  const dArea = `${dMain} L ${xOf(maxT).toFixed(1)} ${yZero.toFixed(1)} L ${xOf(0).toFixed(1)} ${yZero.toFixed(1)} Z`;
+  const dArea = `${dMain} L ${xOf(compiled.duration_us).toFixed(1)} ${yZero.toFixed(1)} L ${xOf(0).toFixed(1)} ${yZero.toFixed(1)} Z`;
   out.push(`<path d="${dArea}" fill="${skin.driveFill}"/>`);
   out.push(
     `<path d="${dMain}" fill="none" stroke="${skin.driveStroke}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>`
   );
+  if (isTailExtended) {
+    out.push(
+      `<line x1="${xOf(compiled.duration_us).toFixed(1)}" y1="${yZero.toFixed(1)}" x2="${xOf(maxT).toFixed(1)}" y2="${yZero.toFixed(1)}" stroke="${skin.driveStroke}" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.55"/>`
+    );
+  }
 
   if (drcErrSet.size > 0 && compiled.mode === "pwl") {
     for (const seg of compiled.segments) {
@@ -335,12 +368,10 @@ export function renderWaveformSvg(
       let anchor: "middle" | "end" | "start" = "middle";
 
       if (dv > 4) {
-        // Rising slope: place cleanly to the upper-left of midpoint
         lx = (x0 + x1) / 2 - 5;
         ly = (y0 + y1) / 2 - 6;
         anchor = "end";
       } else if (dv < -4) {
-        // Falling slope: place cleanly to the upper-right of midpoint
         lx = (x0 + x1) / 2 + 5;
         ly = (y0 + y1) / 2 - 6;
         anchor = "start";
@@ -382,7 +413,7 @@ export function renderWaveformSvg(
     }
   }
 
-  // Band 3: Acoustic Pressure p(t) + Outflow q(t)
+  // Band 3: Acoustic Pressure p(t) + Outflow q(t) (unclipped through settling tail)
   if (showAcoustic && sim) {
     let pMin = -sim.p_cap_v;
     let pMax = sim.p_cap_v;
@@ -419,26 +450,36 @@ export function renderWaveformSvg(
       `<line x1="${padL}" y1="${yCap.toFixed(1)}" x2="${padL + plotW}" y2="${yCap.toFixed(1)}" stroke="${skin.pCapStroke}" stroke-width="1.3" stroke-dasharray="5 3"/>`
     );
 
-    const stride = Math.max(1, Math.floor(sim.t_us.length / 500));
+    const stride = Math.max(1, Math.floor(sim.t_us.length / 550));
     const pPts: string[] = [];
-    const qPts: string[] = [];
     const qBaseY = yP(0);
-    const qScale = sim.q_peak_proxy > 1e-6 ? ((acousticPanelH * 0.34) / sim.q_peak_proxy) : 0;
+    const qScale = sim.q_peak_proxy > 1e-6 ? (acousticPanelH * 0.34) / sim.q_peak_proxy : 0;
+
+    // Render separate filled polygons per outflow lobe (clean multi-drop visualization!)
+    const lobes: string[][] = [];
+    let currentLobe: string[] = [];
 
     for (let i = 0; i < sim.t_us.length; i += stride) {
-      if (sim.t_us[i] > maxT) break;
+      if (sim.t_us[i] > maxT + 1e-9) break;
       const x = xOf(sim.t_us[i]).toFixed(1);
       pPts.push(`${pPts.length === 0 ? "M" : "L"} ${x} ${yP(sim.p_v_eq[i]).toFixed(1)}`);
       if (sim.q_proxy[i] > 0 && qScale > 0) {
-        qPts.push(`${x},${(qBaseY - sim.q_proxy[i] * qScale).toFixed(1)}`);
+        currentLobe.push(`${x},${(qBaseY - sim.q_proxy[i] * qScale).toFixed(1)}`);
+      } else if (currentLobe.length > 0) {
+        lobes.push(currentLobe);
+        currentLobe = [];
       }
     }
+    if (currentLobe.length > 0) {
+      lobes.push(currentLobe);
+    }
 
-    if (qPts.length > 1) {
-      const firstX = qPts[0].split(",")[0];
-      const lastX = qPts[qPts.length - 1].split(",")[0];
+    for (const lobe of lobes) {
+      if (lobe.length < 2) continue;
+      const firstX = lobe[0].split(",")[0];
+      const lastX = lobe[lobe.length - 1].split(",")[0];
       out.push(
-        `<polygon points="${firstX},${qBaseY.toFixed(1)} ${qPts.join(" ")} ${lastX},${qBaseY.toFixed(1)}" fill="${skin.outflowFill}"/>`
+        `<polygon points="${firstX},${qBaseY.toFixed(1)} ${lobe.join(" ")} ${lastX},${qBaseY.toFixed(1)}" fill="${skin.outflowFill}"/>`
       );
     }
     if (pPts.length > 1) {
@@ -451,10 +492,16 @@ export function renderWaveformSvg(
       `<text x="${padL + plotW - 6}" y="${Math.max(yAcousticTop + 24, yCap - 5).toFixed(1)}" text-anchor="end" font-size="10.5" font-weight="600" fill="${skin.pCapStroke}" stroke="${skin.bg}" stroke-width="3.5" stroke-linejoin="round" paint-order="stroke">P<tspan dy="2.5" font-size="8.5">cap</tspan><tspan dy="-2.5"> = ${sim.p_cap_v.toFixed(1)} V</tspan></text>`
     );
 
+    const lobeTag =
+      sim.subdrop_count > 1
+        ? lang === "zh"
+          ? ` (${sim.subdrop_count} 瓣)`
+          : ` (${sim.subdrop_count} lobes)`
+        : "";
     const statText =
       lang === "zh"
-        ? `墨滴 ${sim.drop_vol_pl.toFixed(2)} pL · 峰值 ${sim.p_peak_v_eq.toFixed(1)} V · 余震 ${sim.residual_rms_v_eq.toFixed(2)} V RMS`
-        : `Drop ${sim.drop_vol_pl.toFixed(2)} pL · Peak ${sim.p_peak_v_eq.toFixed(1)} V · Residual ${sim.residual_rms_v_eq.toFixed(2)} V RMS`;
+        ? `墨滴 ${sim.drop_vol_pl.toFixed(2)} pL${lobeTag} · 峰值 ${sim.p_peak_v_eq.toFixed(1)} V · 余震 ${sim.residual_rms_v_eq.toFixed(2)} V RMS`
+        : `Drop ${sim.drop_vol_pl.toFixed(2)} pL${lobeTag} · Peak ${sim.p_peak_v_eq.toFixed(1)} V · Residual ${sim.residual_rms_v_eq.toFixed(2)} V RMS`;
     out.push(
       `<text x="${padL + 2}" y="${yAcousticTop + 12}" font-size="11" fill="${skin.muted}" stroke="${skin.bg}" stroke-width="3" paint-order="stroke">${esc(statText)}</text>`
     );

@@ -8,26 +8,50 @@ export function exportSpicePwl(compiled: CompiledWaveform, sourceName = "Vdrive"
   return `${header}${sourceName} n_pos n_neg PWL(${pairs})\n`;
 }
 
-function parseSpiceUnitNumber(token: string): number {
+function parseSpiceTimeUs(token: string): number {
   const m = token.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Zµ]*)$/);
-  if (!m) throw new Error(`Invalid SPICE number token: ${token}`);
+  if (!m) throw new Error(`Invalid SPICE time token: ${token}`);
   const val = Number(m[1]);
   const unit = m[2].toLowerCase();
   const mult: Record<string, number> = {
-    "": 1,
+    "": 1e6, // bare SPICE time is seconds -> us; note: bare 0 stays 0
     s: 1e6,
     ms: 1e3,
+    m: 1e3,
     us: 1,
     "µs": 1,
     u: 1,
     ns: 1e-3,
+    n: 1e-3,
     ps: 1e-6,
-    v: 1,
-    mv: 1e-3,
-    kv: 1e3
+    p: 1e-6,
+    fs: 1e-9,
+    f: 1e-9
   };
   const scale = mult[unit];
-  if (scale === undefined) throw new Error(`Unsupported SPICE unit '${m[2]}'`);
+  if (scale === undefined) throw new Error(`Unsupported SPICE time unit '${m[2]}'`);
+  return val * scale;
+}
+
+function parseSpiceVoltageV(token: string): number {
+  const m = token.trim().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)([a-zA-Zµ]*)$/);
+  if (!m) throw new Error(`Invalid SPICE voltage token: ${token}`);
+  const val = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  const mult: Record<string, number> = {
+    "": 1,
+    v: 1,
+    mv: 1e-3,
+    m: 1e-3,
+    uv: 1e-6,
+    "µv": 1e-6,
+    u: 1e-6,
+    kv: 1e3,
+    k: 1e3,
+    meg: 1e6
+  };
+  const scale = mult[unit];
+  if (scale === undefined) throw new Error(`Unsupported SPICE voltage unit '${m[2]}'`);
   return val * scale;
 }
 
@@ -36,19 +60,20 @@ export function importSpicePwl(text: string, name = "Imported SPICE PWL"): InkWa
   if (!match) {
     throw new Error("Could not find PWL(...) block in SPICE text");
   }
-  const tokens = match[1]
-    .replace(/[,+]/g, " ")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
+  // Strip ONLY SPICE line-continuation '+' at line starts and commas — preserve '+5V' and '1e+3'!
+  const cleaned = match[1]
+    .replace(/(^|\r?\n)\s*\+/g, " ")
+    .replace(/,/g, " ")
+    .trim();
+  const tokens = cleaned.split(/\s+/).filter(Boolean);
   if (tokens.length < 4 || tokens.length % 2 !== 0) {
     throw new Error("PWL(...) must contain an even number of (time, voltage) tokens");
   }
   const pts: Array<{ t_us: number; v: number }> = [];
   for (let i = 0; i < tokens.length; i += 2) {
     pts.push({
-      t_us: parseSpiceUnitNumber(tokens[i]),
-      v: parseSpiceUnitNumber(tokens[i + 1])
+      t_us: parseSpiceTimeUs(tokens[i]),
+      v: parseSpiceVoltageV(tokens[i + 1])
     });
   }
 

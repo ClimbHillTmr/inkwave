@@ -1,5 +1,7 @@
 export type WaveformMode = "pwl" | "shared-wall";
 
+export type SharedWallAlignment = "right-aligned" | "left-aligned";
+
 export type PhaseLabel =
   | "draw"
   | "dwell"
@@ -30,7 +32,7 @@ export interface SharedWallSpec {
   sclk_ns: number;
   drive_v: number;
   phaseCount?: number;
-  alignment?: "right-aligned" | "left-aligned";
+  alignment?: SharedWallAlignment;
   tracks: {
     activeOn: BitTrackInput;
     activeOff: BitTrackInput;
@@ -133,6 +135,8 @@ export interface CompiledSharedWall {
   sclk_us: number;
   drive_v: number;
   phaseCount: number;
+  alignment: SharedWallAlignment;
+  slotCount: number;
   nSamples: number;
   b1_activeOn: number[];
   b0_activeOff: number[];
@@ -168,6 +172,8 @@ export interface CompiledWaveform {
   sharedWall?: CompiledSharedWall;
   grayscaleTraces?: CompiledGrayscaleTrace[];
   selectedGrayscale?: string;
+  maxGrayscaleSlots?: number;
+  grayscaleCycleDuration_us?: number;
   triggers: TriggerLane[];
   vMin: number;
   vMax: number;
@@ -175,6 +181,13 @@ export interface CompiledWaveform {
   sumDeltaV2: number;
   returnToBaselineError_v: number;
   baseline_v: number;
+}
+
+export interface OffChannelSimulation {
+  p_peak_v_eq: number;
+  residual_rms_v_eq: number;
+  jetting_margin_v_eq: number;
+  drop_vol_pl: number;
 }
 
 export interface SimulationResult {
@@ -188,8 +201,11 @@ export interface SimulationResult {
   q_peak_proxy: number;
   vol_impulse_v_us: number;
   drop_vol_pl: number;
+  subdrop_volumes_pl: number[];
+  subdrop_count: number;
   t_jet_us: number;
   residual_rms_v_eq: number;
+  offChannel?: OffChannelSimulation;
 }
 
 export interface HeadProfile {
@@ -206,6 +222,9 @@ export interface HeadProfile {
   maxTotalEdges?: number;
   minMarginSamples?: number;
   forbidConcurrentActInact?: boolean;
+  nominalDropClass_pl?: number;
+  defaultTargetDpi?: number;
+  offChannelWarnRatio?: number;
   defaultPhysics: PhysicsConfig;
 }
 
@@ -220,13 +239,28 @@ export interface DrcIssue {
   sampleIndex?: number;
 }
 
+export type DrcRulePlugin = (
+  compiled: CompiledWaveform,
+  profile: HeadProfile,
+  sim?: SimulationResult
+) => DrcIssue[];
+
+export interface DrcOptions {
+  targetDpi?: number;
+  customRules?: DrcRulePlugin[];
+}
+
 export interface DrcReport {
   issues: DrcIssue[];
   errorCount: number;
   warnCount: number;
   metrics: {
     duration_us: number;
+    slotCount: number;
+    singleSlotFMax_khz: number;
     fMax_khz: number;
+    targetDpi: number;
+    maxScanSpeed_mm_s: number;
     peakSlew_v_per_us: number;
     vMin_v: number;
     vMax_v: number;
@@ -234,6 +268,8 @@ export interface DrcReport {
     residualRms_v_eq: number | null;
     residualRatio: number | null;
     residualGrade: "low" | "moderate" | "high" | "unknown";
+    offChannelPeak_v_eq: number | null;
+    offChannelMargin_v_eq: number | null;
   };
 }
 
@@ -287,6 +323,12 @@ export interface CalibrationPointFit {
   residual_pl: number;
 }
 
+export interface CalibrationOptions {
+  waveformsById?: Record<string, InkWaveDocument | CompiledWaveform>;
+  fitTauN?: boolean;
+  onProgress?: (pct: number) => void;
+}
+
 export interface CalibrationResult {
   engine: PhysicsEngineId;
   bestParams: Record<string, number>;
@@ -295,6 +337,81 @@ export interface CalibrationResult {
   linearBaselineRmse_pl: number;
   improvementFactor: number;
   points: CalibrationPointFit[];
+}
+
+export interface FluidicsInput {
+  viscosity_cp: number;
+  surfaceTension_mn_m: number;
+  density_kg_m3: number;
+  nozzleDiameter_um: number;
+  cavityLength_mm?: number;
+  acousticSpeed_m_s?: number;
+  jetVelocity_m_s?: number;
+}
+
+export type FluidicsRegime =
+  | "viscous-damped"
+  | "marginal-viscous"
+  | "printable-window"
+  | "high-z-marginal"
+  | "satellite-prone";
+
+export interface FluidicsResult {
+  ohnesorge_oh: number;
+  z_number: number;
+  weber_we?: number;
+  reynolds_re?: number;
+  laplace_p_cap_mbar: number;
+  acoustic_period_ta_us?: number;
+  regime: FluidicsRegime;
+  recommended_meniscus_mbar: [number, number];
+  warnings: string[];
+}
+
+export interface BuiltinPreset {
+  id: string;
+  title: string;
+  titleZh: string;
+  summary: string;
+  summaryZh: string;
+  category?: "pwl" | "shared-wall" | "grayscale" | "diagnostics" | "custom";
+  json5: string;
+}
+
+export interface CalibrationDatasetPlugin {
+  id: string;
+  name: string;
+  nameZh?: string;
+  description?: string;
+  csv: string;
+  defaultPresetId?: string;
+}
+
+export interface CodecPlugin {
+  id: string;
+  label: string;
+  extensions: string[];
+  exportText?: (doc: InkWaveDocument, compiled: CompiledWaveform) => string;
+  importText?: (text: string) => InkWaveDocument;
+}
+
+export interface PhysicsPlugin {
+  id: string;
+  label: string;
+  simulate: (compiled: CompiledWaveform, config?: PhysicsConfig) => SimulationResult;
+}
+
+export interface InkWavePluginPack {
+  id: string;
+  name: string;
+  version?: string;
+  notice?: string;
+  headProfiles?: HeadProfile[];
+  presets?: BuiltinPreset[];
+  calibrationDatasets?: CalibrationDatasetPlugin[];
+  drcRules?: DrcRulePlugin[];
+  codecs?: CodecPlugin[];
+  physicsModels?: PhysicsPlugin[];
 }
 
 export type SvgSkinId = "nature-light" | "dark-slides" | "mono-print";
@@ -309,6 +426,7 @@ export interface RenderOptions {
   showPhaseShading?: boolean;
   showGrayscaleOverlay?: boolean;
   showLegend?: boolean;
+  extendAcousticTail?: boolean;
   ghostOverlay?: CompiledWaveform | null;
   scopeOverlay?: {
     trace: ScopeTrace;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { InkWaveDocument, PhysicsConfig, Sweep1DPoint, Sweep2DResult } from "@inkwave/core";
 import { DICT, type Lang } from "../i18n/dict.js";
 import type { WorkerResponse } from "../workers/sim.worker.js";
@@ -65,17 +65,43 @@ export function SweepPanel({ doc, physics, lang }: Props) {
   const workerRef = useRef<Worker | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const reqIdRef = useRef(0);
+  const prevModeRef = useRef(doc.mode);
 
-  useEffect(() => {
-    setTimingMin(isShared ? 150 : 0.6);
-    setTimingMax(isShared ? 280 : 4.4);
-  }, [isShared]);
+  const dispatchSweep = useCallback(
+    (
+      targetDoc: InkWaveDocument,
+      targetPhysics: PhysicsConfig,
+      tMin: number,
+      tMax: number,
+      vMin: number,
+      vMax: number
+    ) => {
+      if (!workerRef.current) return;
+      setRunning(true);
+      setErr(null);
+      setHoverCell(null);
+      const id = ++reqIdRef.current;
+      workerRef.current.postMessage({
+        id,
+        type: "sweep",
+        doc: targetDoc,
+        physics: targetPhysics,
+        timingMin: tMin,
+        timingMax: tMax,
+        voltScaleMin: vMin,
+        voltScaleMax: vMax
+      });
+    },
+    []
+  );
 
+  // Initialize worker once and guard against stale out-of-order responses by reqId
   useEffect(() => {
     const w = new Worker(new URL("../workers/sim.worker.ts", import.meta.url), { type: "module" });
     workerRef.current = w;
     w.onmessage = (ev: MessageEvent<WorkerResponse>) => {
       const msg = ev.data;
+      if (msg.id !== reqIdRef.current) return;
       if (msg.type === "sweepResult") {
         setSweep1D(msg.sweep1D);
         setSweep2D(msg.sweep2D);
@@ -85,24 +111,26 @@ export function SweepPanel({ doc, physics, lang }: Props) {
         setRunning(false);
       }
     };
-    const initTimingMin = doc.mode === "shared-wall" ? 150 : 0.6;
-    const initTimingMax = doc.mode === "shared-wall" ? 280 : 4.4;
-    setRunning(true);
-    w.postMessage({
-      id: ++reqIdRef.current,
-      type: "sweep",
-      doc,
-      physics,
-      timingMin: initTimingMin,
-      timingMax: initTimingMax,
-      voltScaleMin: 0.7,
-      voltScaleMax: 1.3
-    });
     return () => {
       w.terminate();
       workerRef.current = null;
     };
   }, []);
+
+  // Re-sync automatically when active preset / doc / physics changes while on Sweep tab
+  useEffect(() => {
+    let nextMin = timingMin;
+    let nextMax = timingMax;
+    if (prevModeRef.current !== doc.mode) {
+      prevModeRef.current = doc.mode;
+      nextMin = doc.mode === "shared-wall" ? 150 : 0.6;
+      nextMax = doc.mode === "shared-wall" ? 280 : 4.4;
+      setTimingMin(nextMin);
+      setTimingMax(nextMax);
+    }
+    dispatchSweep(doc, physics, nextMin, nextMax, voltMin, voltMax);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, physics, dispatchSweep]);
 
   const gridRange = (() => {
     if (!sweep2D) return { min: 0, max: 1 };
@@ -169,20 +197,7 @@ export function SweepPanel({ doc, physics, lang }: Props) {
   }, [sweep2D, metric, gridRange.min, gridRange.max, hoverCell]);
 
   const runSweep = () => {
-    if (!workerRef.current) return;
-    setRunning(true);
-    setErr(null);
-    const id = ++reqIdRef.current;
-    workerRef.current.postMessage({
-      id,
-      type: "sweep",
-      doc,
-      physics,
-      timingMin,
-      timingMax,
-      voltScaleMin: voltMin,
-      voltScaleMax: voltMax
-    });
+    dispatchSweep(doc, physics, timingMin, timingMax, voltMin, voltMax);
   };
 
   const handleCanvasHover = (e: React.MouseEvent<HTMLCanvasElement>) => {

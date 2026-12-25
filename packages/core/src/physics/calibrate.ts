@@ -1,8 +1,10 @@
 import { compileWaveform } from "../compiler.js";
 import type {
+  CalibrationOptions,
   CalibrationPoint,
   CalibrationPointFit,
   CalibrationResult,
+  CompiledWaveform,
   InkWaveDocument,
   PhysicsConfig
 } from "../types.js";
@@ -44,13 +46,17 @@ export function parseCalibrationCsv(csvText: string): CalibrationPoint[] {
       timing_us,
       drop_vol_pl: vol,
       group: idxGroup >= 0 && cols[idxGroup] ? cols[idxGroup] : "default",
-      waveform_id: idxWfid >= 0 ? cols[idxWfid] : undefined
+      waveform_id: idxWfid >= 0 && cols[idxWfid] ? cols[idxWfid] : undefined
     });
   }
   if (pts.length < 2) {
     throw new Error("Calibration CSV requires at least 2 valid numeric rows");
   }
   return pts;
+}
+
+function isCompiledWaveform(entry: InkWaveDocument | CompiledWaveform): entry is CompiledWaveform {
+  return "t_us" in entry && "v" in entry && entry.t_us instanceof Float64Array;
 }
 
 function buildPointDoc(baseDoc: InkWaveDocument, pt: CalibrationPoint): InkWaveDocument {
@@ -71,10 +77,57 @@ function buildPointDoc(baseDoc: InkWaveDocument, pt: CalibrationPoint): InkWaveD
       return next;
     });
   } else if (doc.mode === "shared-wall" && doc.sharedWall) {
+    delete doc.grayscale;
     doc.sharedWall.drive_v = pt.voltage_v;
     doc.sharedWall.sclk_ns = pt.timing_us * 1000;
   }
   return doc;
+}
+
+function scaleCompiledForPoint(
+  compiled: CompiledWaveform,
+  pt: CalibrationPoint,
+  dt_us: number
+): CompiledWaveform {
+  if (compiled.mode === "shared-wall" && compiled.sharedWall) {
+    const sw = compiled.sharedWall;
+    const doc: InkWaveDocument = {
+      name: compiled.name,
+      mode: "shared-wall",
+      sharedWall: {
+        sclk_ns: pt.timing_us * 1000,
+        drive_v: pt.voltage_v,
+        phaseCount: sw.phaseCount,
+        alignment: sw.alignment,
+        tracks: {
+          activeOn: sw.b1_activeOn,
+          activeOff: sw.b0_activeOff,
+          inactive: sw.b2_inactive
+        }
+      }
+    };
+    return compileWaveform(doc, { dt_us });
+  }
+
+  // Generic PWL compiled waveform: scale amplitude around baseline_v and dwell segments if present
+  const base = compiled.baseline_v;
+  const peak = Math.max(1e-6, Math.abs(compiled.vMax - base), Math.abs(compiled.vMin - base));
+  const vScale = pt.voltage_v / peak;
+  const doc: InkWaveDocument = {
+    name: compiled.name,
+    mode: "pwl",
+    pwl: {
+      baseline_v: base,
+      segments: compiled.segments.map((s) => ({
+        kind: s.kind,
+        dur_us: s.phase === "dwell" ? pt.timing_us : s.dur_us,
+        to_v: base + (s.vEnd - base) * vScale,
+        phase: s.phase,
+        label: s.label
+      }))
+    }
+  };
+  return compileWaveform(doc, { dt_us });
 }
 
 function fitLinearBaseline(points: CalibrationPoint[]): number[] {
@@ -116,16 +169,45 @@ export function calibratePhysicsModel(
   baseDoc: InkWaveDocument,
   points: CalibrationPoint[],
   engine: "bogy-talke-1d" | "lem-helmholtz" = "bogy-talke-1d",
-  onProgress?: (pct: number) => void
+  onProgressOrOptions?: ((pct: number) => void) | CalibrationOptions
 ): CalibrationResult {
+  const opts: CalibrationOptions =
+    typeof onProgressOrOptions === "function"
+      ? { onProgress: onProgressOrOptions }
+      : onProgressOrOptions ?? {};
+  const onProgress = opts.onProgress;
+  const fitTauN = opts.fitTauN ?? true;
+  const waveformsById = opts.waveformsById;
+
   const dt_us = 0.02;
-  const compiledPoints = points.map((pt) => compileWaveform(buildPointDoc(baseDoc, pt), { dt_us }));
+  const compiledPoints = points.map((pt) => {
+    const matched = pt.waveform_id && waveformsById ? waveformsById[pt.waveform_id] : undefined;
+    if (matched) {
+      if (isCompiledWaveform(matched)) {
+        return scaleCompiledForPoint(matched, pt, dt_us);
+      }
+      return compileWaveform(buildPointDoc(matched, pt), { dt_us });
+    }
+    return compileWaveform(buildPointDoc(baseDoc, pt), { dt_us });
+  });
   const groups = Array.from(new Set(points.map((p) => p.group)));
+  const groupIndices = groups.map((grp) => ({
+    grp,
+    idxs: points.map((p, i) => (p.group === grp ? i : -1)).filter((i) => i >= 0)
+  }));
+
+  const defaultTauN =
+    engine === "bogy-talke-1d"
+      ? baseDoc.physics?.bogyTalke?.tau_n_us ?? 0.45
+      : baseDoc.physics?.lem?.tau_n_us ?? 0.45;
+  const defaultTauR = baseDoc.physics?.bogyTalke?.tau_r_us ?? 0.12;
+  const defaultGain = baseDoc.physics?.lem?.gain ?? 1.6;
 
   const evalCandidate = (
     p1: number, // t_a_us or f_res_khz
     p2: number, // r_ref or zeta
-    p3: number // p_cap_v
+    p3: number, // p_cap_v
+    p4: number // tau_n_us
   ): { rmse: number; preds: number[]; scales: Record<string, number> } => {
     const rawImpulses = compiledPoints.map((c) => {
       const cfg: PhysicsConfig =
@@ -137,8 +219,8 @@ export function calibratePhysicsModel(
                 t_a_us: p1,
                 r_ref: p2,
                 p_cap_v: p3,
-                tau_n_us: baseDoc.physics?.bogyTalke?.tau_n_us ?? 0.45,
-                tau_r_us: baseDoc.physics?.bogyTalke?.tau_r_us ?? 0.12,
+                tau_n_us: p4,
+                tau_r_us: defaultTauR,
                 volume_scale_pl_per_v_us: 1.0
               }
             }
@@ -148,9 +230,9 @@ export function calibratePhysicsModel(
               lem: {
                 f_res_khz: p1,
                 zeta: p2,
-                gain: baseDoc.physics?.lem?.gain ?? 1.6,
+                gain: defaultGain,
                 p_cap_v: p3,
-                tau_n_us: baseDoc.physics?.lem?.tau_n_us ?? 0.45,
+                tau_n_us: p4,
                 volume_scale_pl_per_v_us: 1.0
               }
             };
@@ -161,8 +243,7 @@ export function calibratePhysicsModel(
     const preds = new Array<number>(points.length).fill(0);
     let sqErr = 0;
 
-    for (const grp of groups) {
-      const idxs = points.map((p, i) => (p.group === grp ? i : -1)).filter((i) => i >= 0);
+    for (const { grp, idxs } of groupIndices) {
       let num = 0;
       let den = 0;
       for (const i of idxs) {
@@ -185,58 +266,88 @@ export function calibratePhysicsModel(
     return { rmse: Math.sqrt(sqErr / points.length), preds, scales };
   };
 
-  // Coarse grid search
+  // Broadened coarse grid covering MEMS (1.2..2.5 us), shared-wall (1.8..3.5 us), and bulk PZT (4.5..6.0 us)
   let bestP1 = engine === "bogy-talke-1d" ? 2.2 : 180;
   let bestP2 = engine === "bogy-talke-1d" ? 0.72 : 0.18;
   let bestP3 = 15;
+  let bestP4 = defaultTauN;
   let bestEval = { rmse: Infinity, preds: [] as number[], scales: {} as Record<string, number> };
 
   const p1Grid =
-    engine === "bogy-talke-1d" ? [1.6, 1.9, 2.2, 2.6, 3.0, 3.5] : [100, 140, 180, 220, 260];
-  const p2Grid = engine === "bogy-talke-1d" ? [0.55, 0.68, 0.75, 0.85] : [0.1, 0.16, 0.22, 0.3];
-  const p3Grid = [10, 13, 15, 17, 20];
+    engine === "bogy-talke-1d"
+      ? [1.2, 1.7, 2.2, 2.8, 3.5, 4.3, 5.2, 6.0]
+      : [60, 100, 140, 180, 230, 300];
+  const p2Grid = engine === "bogy-talke-1d" ? [0.5, 0.65, 0.78, 0.88] : [0.08, 0.16, 0.24, 0.35];
+  const p3Grid = [8, 12, 16, 20, 25];
+  const p4Grid = fitTauN ? [0.25, 0.45, 0.75] : [defaultTauN];
 
-  const totalCoarse = p1Grid.length * p2Grid.length * p3Grid.length;
+  const totalCoarse = p1Grid.length * p2Grid.length * p3Grid.length * p4Grid.length;
   let stepCount = 0;
 
   for (const p1 of p1Grid) {
     for (const p2 of p2Grid) {
       for (const p3 of p3Grid) {
-        const res = evalCandidate(p1, p2, p3);
-        if (res.rmse < bestEval.rmse) {
-          bestEval = res;
-          bestP1 = p1;
-          bestP2 = p2;
-          bestP3 = p3;
-        }
-        stepCount++;
-        if (onProgress && stepCount % 12 === 0) {
-          onProgress(Math.round((stepCount / totalCoarse) * 70));
+        for (const p4 of p4Grid) {
+          const res = evalCandidate(p1, p2, p3, p4);
+          if (res.rmse < bestEval.rmse) {
+            bestEval = res;
+            bestP1 = p1;
+            bestP2 = p2;
+            bestP3 = p3;
+            bestP4 = p4;
+          }
+          stepCount++;
+          if (onProgress && stepCount % 20 === 0) {
+            onProgress(Math.round((stepCount / totalCoarse) * 70));
+          }
         }
       }
     }
   }
 
-  // Local coordinate refinement
-  let d1 = engine === "bogy-talke-1d" ? 0.15 : 15;
-  let d2 = 0.04;
-  let d3 = 1.0;
-  for (let round = 0; round < 3; round++) {
+  // Local 4D coordinate & pairwise refinement (converges cleanly across [1.2, 6.0] us without 3^4 blowup)
+  let d1 = engine === "bogy-talke-1d" ? 0.35 : 22;
+  let d2 = 0.06;
+  let d3 = 2.0;
+  let d4 = fitTauN ? 0.14 : 0;
+
+  const clampParams = (c1: number, c2: number, c3: number, c4: number) => ({
+    c1: engine === "bogy-talke-1d" ? Math.min(7.5, Math.max(0.4, c1)) : Math.min(450, Math.max(25, c1)),
+    c2: engine === "bogy-talke-1d" ? Math.min(0.95, Math.max(0.1, c2)) : Math.min(0.9, Math.max(0.02, c2)),
+    c3: Math.min(40, Math.max(1, c3)),
+    c4: Math.min(2.0, Math.max(0.05, c4))
+  });
+
+  for (let round = 0; round < 4; round++) {
+    // Joint 3D refinement of (p1, p2, p3) at current p4
     for (const s1 of [-1, 0, 1]) {
       for (const s2 of [-1, 0, 1]) {
         for (const s3 of [-1, 0, 1]) {
-          const c1 = Math.max(0.2, bestP1 + s1 * d1);
-          const c2 =
-            engine === "bogy-talke-1d"
-              ? Math.min(0.95, Math.max(0.1, bestP2 + s2 * d2))
-              : Math.min(0.9, Math.max(0.02, bestP2 + s2 * d2));
-          const c3 = Math.max(1, bestP3 + s3 * d3);
-          const res = evalCandidate(c1, c2, c3);
+          if (s1 === 0 && s2 === 0 && s3 === 0) continue;
+          const cl = clampParams(bestP1 + s1 * d1, bestP2 + s2 * d2, bestP3 + s3 * d3, bestP4);
+          const res = evalCandidate(cl.c1, cl.c2, cl.c3, cl.c4);
           if (res.rmse < bestEval.rmse) {
             bestEval = res;
-            bestP1 = c1;
-            bestP2 = c2;
-            bestP3 = c3;
+            bestP1 = cl.c1;
+            bestP2 = cl.c2;
+            bestP3 = cl.c3;
+            bestP4 = cl.c4;
+          }
+        }
+      }
+    }
+    // Refine p4 (tau_n_us) jointly with p3 (p_cap_v) when enabled
+    if (fitTauN && d4 > 1e-4) {
+      for (const s4 of [-1, 1]) {
+        for (const s3 of [-1, 0, 1]) {
+          const cl = clampParams(bestP1, bestP2, bestP3 + s3 * d3, bestP4 + s4 * d4);
+          const res = evalCandidate(cl.c1, cl.c2, cl.c3, cl.c4);
+          if (res.rmse < bestEval.rmse) {
+            bestEval = res;
+            bestP1 = cl.c1;
+            bestP2 = cl.c2;
+            bestP3 = cl.c3;
+            bestP4 = cl.c4;
           }
         }
       }
@@ -244,7 +355,8 @@ export function calibratePhysicsModel(
     d1 *= 0.45;
     d2 *= 0.45;
     d3 *= 0.45;
-    onProgress?.(75 + round * 8);
+    d4 *= 0.45;
+    onProgress?.(72 + round * 7);
   }
 
   onProgress?.(100);
@@ -266,8 +378,18 @@ export function calibratePhysicsModel(
 
   const bestParams: Record<string, number> =
     engine === "bogy-talke-1d"
-      ? { t_a_us: Number(bestP1.toFixed(3)), r_ref: Number(bestP2.toFixed(3)), p_cap_v: Number(bestP3.toFixed(2)) }
-      : { f_res_khz: Number(bestP1.toFixed(2)), zeta: Number(bestP2.toFixed(3)), p_cap_v: Number(bestP3.toFixed(2)) };
+      ? {
+          t_a_us: Number(bestP1.toFixed(3)),
+          r_ref: Number(bestP2.toFixed(3)),
+          p_cap_v: Number(bestP3.toFixed(2)),
+          tau_n_us: Number(bestP4.toFixed(3))
+        }
+      : {
+          f_res_khz: Number(bestP1.toFixed(2)),
+          zeta: Number(bestP2.toFixed(3)),
+          p_cap_v: Number(bestP3.toFixed(2)),
+          tau_n_us: Number(bestP4.toFixed(3))
+        };
 
   return {
     engine,

@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · **English**
 
-[![Version](https://img.shields.io/badge/Version-v0.2.0-205b6d.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v0.3.0-205b6d.svg)](CHANGELOG.md)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3c565f.svg)](LICENSE)
 [![Core](https://img.shields.io/badge/Core-Zero--DOM%20TypeScript-506872.svg)](packages/core)
@@ -98,11 +98,11 @@ Declare relative durations (`dur_us`) or slew rates (`slew_v_per_us`) without ma
 
 | Module | Details |
 | :--- | :--- |
-| **Dual Paradigms** | Unified physical time axis (`µs`/`ns`) for **Continuous PWL Trapezoids** (`dur_us`/`slew_v_per_us` + `GL0..GLk` grayscale switcher & multi-level overlay) and **Generic Shared-Wall Differential** (`b1/b2/b0` → $\pm V/0$) + aligned trigger/strobe lanes. |
-| **Dual `float64` Physics** | **Bogy & Talke (1984) 1D Compressible Acoustic Cavity** (open-open reflections $m=0..7$, transit time $T_a$, capillary threshold $P_{\text{cap}}$, nozzle outflow $q(t)$) + **Helmholtz Lumped-Element (LEM RLC RK4)**. |
-| **Web Worker Analytics** | **1D/2D Parameter Sweep Heatmaps** (Drop Volume vs. Residual Ringing toggle, axis ticks, colorbar, hover readout) and **Client-Side CSV Calibration** (Parity + Residual plots, benchmarked against linear voltage baseline, one-click apply). |
-| **Bidirectional Editing** | CodeMirror 6 JSON5 (comment-preserving numeric span patching), structured form/bit matrix, direct canvas node dragging (`Shift` fine-tune) & shared-wall `b1/b2/b0` click-to-toggle, `Ctrl+Z/Y` undo/redo, A/B ghost diff. |
-| **10-Rule DRC Linter** | Voltage bounds, slew limits, min duration, baseline return, shared-wall zero concurrent edges, edge budget, margins, phase-gated $f_{\max}$, capacitive power $P = \frac{1}{2} f C \sum \Delta V^2$, residual RMS grade + custom `HeadProfile` JSON import. |
+| **Dual Paradigms** | Unified physical time axis (`µs`/`ns`) for **Continuous PWL Trapezoids** (`dur_us`/`slew_v_per_us` + `GL0..GLk` grayscale overlay) and **Generic Shared-Wall Differential** (`b1/b2/b0` → $\pm V/0$ with **RJH right-aligned / LHJ left-aligned** multi-slot grayscale) + trigger/strobe lanes. |
+| **Dual `float64` Physics + Fluidics Advisor** | **Bogy & Talke (1984) 1D Acoustic Cavity** + **Helmholtz LEM (RLC RK4)** with **multi-subdrop lobe accumulation** (`subdrop_volumes_pl`), unclipped settling tail, and shared-wall **off-channel (`vOff`) non-jetting simulation**; plus analytical **Dimensionless Fluidics Advisor** (`Oh`, `Z`, `We`, `Re`, Laplace `P_cap`, `T_a = L/c_eff`). |
+| **Web Worker Analytics** | **1D/2D Parameter Sweep Heatmaps** (Drop Volume vs. Residual Ringing, stale-request guarding) and **4-Parameter Multi-Topology CSV Calibration** (fits `tau_n_us`, broadened `T_a ∈ [1.2, 6.0] µs`, honors `waveform_id`, benchmarked vs linear baseline). |
+| **Bidirectional Editing & Zero-Fork Plugins** | CodeMirror 6 JSON5 (comment-preserving patching), full 6-parameter physics sliders, canvas dragging + `ErrorBoundary` crash protection, and **`InkWavePluginPack`** runtime loading (local JSON import or `INKWAVE_PLUGIN_PACK_FILE` middleware) for external profiles, presets & datasets without forking. |
+| **11-Rule DRC Linter** | Voltage bounds, slew limits (including `step` jumps), min duration, baseline return, shared-wall zero concurrent edges & equal-length check, **off-channel jetting risk (`off-channel-jetting-risk`)**, slot-aware $f_{\max}$ + target-DPI scan speed (`mm/s`), capacitive power, and residual RMS grade. |
 | **Open I/O & Exports** | Watermark-free **SVG** (3 skins), **300/600 DPI PNG**, **True Vector PDF**, **SPICE `PWL(...)` import/export**, **CSV import/export**, **AWG `[-1, 1]` CSV**, **Oscilloscope CSV auto-align & RMSE**, **URL Hash Share**, and **Python/Matplotlib scripts**. |
 
 ---
@@ -129,9 +129,12 @@ npm install
 npm run typecheck && npm test && npm run build
 npm run dev         # Launch local Web Workbench
 
-# Zero-DOM CLI rendering & linting
-node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en
-node packages/cli/dist/cli.js lint wave.json5
+# Zero-DOM CLI rendering, info, linting, sweeping & calibration
+node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en --compare base.json5
+node packages/cli/dist/cli.js info wave.json5 --dpi 2520
+node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn
+node packages/cli/dist/cli.js sweep wave.json5 --format csv -o sweep.csv
+node packages/cli/dist/cli.js calibrate wave.json5 --data cal.csv -o fit.json
 ```
 
 <details>
@@ -147,11 +150,20 @@ flowchart LR
 ```
 
 ```ts
-import { createRegistry } from "@inkwave/core";
+import { createRegistry, computeFluidicsWindow } from "@inkwave/core";
 
 const registry = createRegistry();
-registry.registerHeadProfile({ /* custom HeadProfile */ });
-registry.registerDrcRule((compiled, profile, sim) => []);
+registry.registerPluginPack({
+  id: "local-lab-pack",
+  name: "Local Lab Profiles & Presets",
+  headProfiles: [/* custom HeadProfile */],
+  presets: [/* custom presets */],
+  calibrationDatasets: [/* custom CSV datasets */],
+  drcRules: [(compiled, profile, sim) => []]
+});
+const fluidics = computeFluidicsWindow({
+  viscosity_cp: 10, surfaceTension_mn_m: 32, density_kg_m3: 1050, nozzleDiameter_um: 25
+});
 ```
 
 </details>
@@ -175,7 +187,7 @@ registry.registerDrcRule((compiled, profile, sim) => []);
 @software{inkwave2026,
   title   = {InkWave: A Clean-Room Open-Source Piezo Inkjet Waveform Workbench},
   year    = {2026},
-  version = {0.2.0},
+  version = {0.3.0},
   url     = {https://github.com/ClimbHillTmr/inkwave}
 }
 ```

@@ -1,7 +1,9 @@
 import type {
   CompiledWaveform,
   DrcIssue,
+  DrcOptions,
   DrcReport,
+  DrcRulePlugin,
   HeadProfile,
   SimulationResult
 } from "./types.js";
@@ -10,8 +12,12 @@ export function runDrc(
   compiled: CompiledWaveform,
   profile: HeadProfile,
   simResult?: SimulationResult,
-  customRules?: Array<(c: CompiledWaveform, p: HeadProfile, s?: SimulationResult) => DrcIssue[]>
+  customRulesOrOptions?: DrcRulePlugin[] | DrcOptions
 ): DrcReport {
+  const options: DrcOptions = Array.isArray(customRulesOrOptions)
+    ? { customRules: customRulesOrOptions }
+    : customRulesOrOptions ?? {};
+  const customRules = options.customRules;
   const issues: DrcIssue[] = [];
 
   // 1. Voltage bounds
@@ -43,7 +49,7 @@ export function runDrc(
     });
   }
 
-  // 3. PWL slew & min segment duration
+  // 3. PWL slew & min segment duration (including instantaneous step slew check)
   if (compiled.mode === "pwl") {
     compiled.segments.forEach((seg, idx) => {
       if (Math.abs(seg.slew_v_per_us) > profile.maxSlew_v_per_us + 1e-6) {
@@ -90,7 +96,8 @@ export function runDrc(
         sampleIndex: sw.concurrentActInactIndices[0]
       });
     }
-    const maxEdges = profile.maxTotalEdges ?? 12;
+    // Scale per-slot edge budget cleanly when compiling multi-slot grayscale shared-wall cycles
+    const maxEdges = (profile.maxTotalEdges ?? 12) * Math.max(1, sw.slotCount);
     if (sw.totalEdges > maxEdges) {
       issues.push({
         id: "too-many-edges",
@@ -118,19 +125,33 @@ export function runDrc(
     }
   }
 
-  // 5. Theoretical max firing frequency & capacitive power
-  const phaseFactor = Math.max(1, profile.phaseCount || 1);
-  const effectivePeriodUs = Math.max(0.1, compiled.duration_us * phaseFactor);
+  // 5. Phase- and grayscale-slot-aware max firing frequency, scan speed ceiling & capacitive power
+  const phaseFactor = Math.max(1, compiled.sharedWall?.phaseCount ?? profile.phaseCount ?? 1);
+  const slotCount = Math.max(1, compiled.maxGrayscaleSlots ?? compiled.sharedWall?.slotCount ?? 1);
+  const singleSlotDurationUs = Math.max(0.1, compiled.duration_us * phaseFactor);
+  const singleSlotFMaxKhz = 1000 / singleSlotDurationUs;
+  const fullCycleDurationUs = Math.max(
+    compiled.duration_us,
+    compiled.grayscaleCycleDuration_us ?? compiled.duration_us
+  );
+  const effectivePeriodUs = Math.max(0.1, fullCycleDurationUs * phaseFactor);
   const fMaxKhz = 1000 / effectivePeriodUs;
+
+  const targetDpi = Math.max(1, options.targetDpi ?? profile.defaultTargetDpi ?? 360);
+  // v_max (mm/s) = f_max (Hz) * (25.4 mm / targetDpi)
+  const maxScanSpeedMmS = fMaxKhz * 1000 * (25.4 / targetDpi);
+
   // P = 0.5 * f * C * sum(dV^2) (f in Hz, C in F -> W -> mW)
   const capF = profile.capacitance_nf * 1e-9;
   const freqHz = fMaxKhz * 1e3;
   const capPowerMw = 0.5 * freqHz * capF * compiled.sumDeltaV2 * 1e3;
 
-  // 6. Residual oscillation grade
+  // 6. Residual oscillation grade & off-channel non-jetting safety check
   let residualRms: number | null = null;
   let residualRatio: number | null = null;
   let residualGrade: "low" | "moderate" | "high" | "unknown" = "unknown";
+  let offChannelPeak: number | null = null;
+  let offChannelMargin: number | null = null;
 
   if (simResult) {
     residualRms = simResult.residual_rms_v_eq;
@@ -152,6 +173,36 @@ export function runDrc(
         }
       });
     }
+
+    if (simResult.offChannel) {
+      const off = simResult.offChannel;
+      offChannelPeak = off.p_peak_v_eq;
+      offChannelMargin = off.jetting_margin_v_eq;
+      const warnRatio = profile.offChannelWarnRatio ?? 0.85;
+      if (off.p_peak_v_eq >= simResult.p_cap_v || off.drop_vol_pl > 0) {
+        issues.push({
+          id: "off-channel-jetting-risk",
+          severity: "error",
+          messageKey: "drc.offChannelJettingRisk",
+          params: {
+            pPeak: Number(off.p_peak_v_eq.toFixed(2)),
+            pCap: Number(simResult.p_cap_v.toFixed(2)),
+            margin: Number(off.jetting_margin_v_eq.toFixed(2))
+          }
+        });
+      } else if (off.p_peak_v_eq >= warnRatio * simResult.p_cap_v) {
+        issues.push({
+          id: "off-channel-jetting-risk",
+          severity: "warn",
+          messageKey: "drc.offChannelJettingMarginLow",
+          params: {
+            pPeak: Number(off.p_peak_v_eq.toFixed(2)),
+            pCap: Number(simResult.p_cap_v.toFixed(2)),
+            margin: Number(off.jetting_margin_v_eq.toFixed(2))
+          }
+        });
+      }
+    }
   }
 
   if (customRules) {
@@ -169,14 +220,20 @@ export function runDrc(
     warnCount,
     metrics: {
       duration_us: compiled.duration_us,
+      slotCount,
+      singleSlotFMax_khz: singleSlotFMaxKhz,
       fMax_khz: fMaxKhz,
+      targetDpi,
+      maxScanSpeed_mm_s: maxScanSpeedMmS,
       peakSlew_v_per_us: compiled.peakSlew_v_per_us,
       vMin_v: compiled.vMin,
       vMax_v: compiled.vMax,
       capacitivePower_mw: capPowerMw,
       residualRms_v_eq: residualRms,
       residualRatio,
-      residualGrade
+      residualGrade,
+      offChannelPeak_v_eq: offChannelPeak,
+      offChannelMargin_v_eq: offChannelMargin
     }
   };
 }

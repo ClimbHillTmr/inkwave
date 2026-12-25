@@ -4,7 +4,7 @@
 
 **简体中文** · [English](./README.en.md)
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.2.0-205b6d.svg)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.3.0-205b6d.svg)](CHANGELOG.md)
 [![在线演示](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![开源协议: MIT](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-3c565f.svg)](LICENSE)
 [![内核](https://img.shields.io/badge/%E6%A0%B8%E5%BF%83%E5%BA%93-%E9%9B%B6DOM%20TypeScript-506872.svg)](packages/core)
@@ -98,11 +98,11 @@
 
 | 模块 | 能力详解 |
 | :--- | :--- |
-| **双压电波形范式** | 统一物理时间轴（`µs`/`ns`）下支持**连续分段梯形波**（`pwl`，`dur_us`/`slew_v_per_us` 互算 + `GL0` Tickle 至 `GLk` 多灰阶子滴序列与叠图）与**共享壁三轨差分波**（`shared-wall`，`b1/b2/b0` 纯 `0/1` 开关减法合成 $\pm V/0$），同轴对齐触发与频闪（Drop-Watcher）信号。 |
-| **双 `float64` 物理引擎** | ① **Bogy & Talke (1984) 1D 可压缩声学反射模型**：计算开放端声波往返反射 $m=0..7$（单程渡越时间 $T_a$、反射系数 $r_{\text{ref}}$）与毛细阈值 $P_{\text{cap}}$ 下的喷嘴出流积分 $q(t)$；<br>② **Helmholtz 集总参数模型（LEM RLC）**：RK4 数值积分二阶阻尼振子（谐振频率 $f_{\text{res}}$、阻尼比 $\zeta$）。 |
-| **Web Worker 科研分析** | 后台 **1D/2D 参数扫描热图**（支持切换预测墨滴体积 `pL` 与残余震荡 `RMS`，带坐标刻度、渐变色条与悬停精确读数）；**浏览器本地 CSV 拟合**（支持 `group` 分组标定，输出 Parity 图、残差分布图、相对纯电压线性基线的 RMSE 改善倍数，一键回填工作台）。 |
-| **双向交互编辑** | CodeMirror 6 JSON5 编辑器（保留用户注释的局域数值回填）、结构化分段表/开关比特矩阵、画布直接拖拽拐点（`Shift` 关闭吸格微调）与画布直接点切 `b1/b2/b0` 比特、`Ctrl+Z/Y` 撤销重做栈、A/B 基准虚线对比。 |
-| **10 项 DRC 规则检查** | 自动检查电压上下限、压摆率上限（`V/µs`）、最小分段时长、基线归零、共享壁零并发跳变、总边沿数、首尾静息余量、分相门控后最高点火频率 $f_{\max}$、容性功耗 $P = \frac{1}{2} f C \sum \Delta V^2$ 与残余声压震荡评级；支持导入自定义 `HeadProfile` JSON。 |
+| **双压电波形范式** | 统一物理时间轴（`µs`/`ns`）下支持**连续分段梯形波**（`pwl`，`dur_us`/`slew_v_per_us` 互算 + `GL0` Tickle 至 `GLk` 多灰阶子滴序列与叠图）与**共享壁三轨差分波**（`shared-wall`，`b1/b2/b0` 开关合成 $\pm V/0$、支持 **RJH 右对齐 / LHJ 左对齐**多灰阶），同轴对齐触发与频闪信号。 |
+| **双 `float64` 物理引擎 + 无量纲流体顾问** | ① **Bogy & Talke (1984) 1D 声学反射**与 **Helmholtz LEM (RLC RK4)**：支持**多灰阶多子滴出流累积**（`subdrop_volumes_pl`）、非剪裁尾段余震渲染及共享壁**离道（`vOff`）误喷仿真**；<br>② **无量纲流体力学顾问**：由 $(\eta,\sigma,\rho,D,L,c,v)$ 实时计算 $\mathrm{Oh}$、$Z=1/\mathrm{Oh}$、$\mathrm{We}$、拉普拉斯 $P_{\text{cap}}=4\sigma/D$、声学 $T_a=L/c$ 与卫星滴/负压窗口预警。 |
+| **Web Worker 科研分析** | 后台 **1D/2D 参数扫描热图**（支持墨滴体积 `pL` 与残余震荡 `RMS` 切换、防错序请求锁）；**4 参数多拓扑本地 CSV 拟合**（含 $\tau_n$ 联合拟合、宽域 $T_a\in[1.2,6.0]\,\mu\text{s}$、`waveform_id` 联合标定，一键回填工作台）。 |
+| **双向交互编辑与零分叉插件包** | CodeMirror 6 JSON5（保留注释的局域数值回填）、全 6 项物理参数滑块与比特矩阵、画布直接拖拽拐点与 `ErrorBoundary` 防白屏保护；支持通过 **`InkWavePluginPack`**（本地 JSON 上传或 `INKWAVE_PLUGIN_PACK_FILE` 本地路由）零分叉挂载外部喷头档案、预设与标定数据集。 |
+| **11 项 DRC 规则检查** | 电压上下限、压摆率上限（含瞬时 `step` 检出）、最小分段时长、基线归零、共享壁零并发跳变与等长校验、**离道非喷射安全门限（`off-channel-jetting-risk`）**、槽位感知最高频率 $f_{\max}$ 与目标 DPI 最高线速（`mm/s`）、容性功耗与残余声压评级。 |
 | **全开放格式互通** | 无水印 **SVG**（`nature-light` 色盲友好 / `dark-slides` / `mono-print`）、**300/600 DPI PNG**、**真矢量 PDF**、**SPICE `PWL(...)` 导入导出**、**通用 `(t_ns, V_mV)` CSV 导入导出**、**AWG 归一化 `[-1, 1]` CSV**、**示波器 CSV 容错解析与互相关自动对齐**、**URL Hash 免后端分享**与 **Python/Matplotlib 复现脚本**。 |
 
 ---
@@ -129,9 +129,12 @@ npm install
 npm run typecheck && npm test && npm run build
 npm run dev         # 启动本地 Web 工作台
 
-# 零 DOM 命令行工具（适合接入 LaTeX / Markdown 论文 CI 自动出图）
-node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en
-node packages/cli/dist/cli.js lint wave.json5
+# 零 DOM 命令行工具（适合接入 LaTeX / Markdown 论文与批量参数研究 CI）
+node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en --compare base.json5
+node packages/cli/dist/cli.js info wave.json5 --dpi 2520
+node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn
+node packages/cli/dist/cli.js sweep wave.json5 --format csv -o sweep.csv
+node packages/cli/dist/cli.js calibrate wave.json5 --data cal.csv -o fit.json
 node packages/cli/dist/cli.js export wave.json5 --format py -o reproduce.py
 ```
 
@@ -148,11 +151,20 @@ flowchart LR
 ```
 
 ```ts
-import { createRegistry } from "@inkwave/core";
+import { createRegistry, computeFluidicsWindow } from "@inkwave/core";
 
 const registry = createRegistry();
-registry.registerHeadProfile({ /* 自定义 HeadProfile */ });
-registry.registerDrcRule((compiled, profile, sim) => []);
+registry.registerPluginPack({
+  id: "local-lab-pack",
+  name: "Local Lab Profiles & Presets",
+  headProfiles: [/* 自定义 HeadProfile */],
+  presets: [/* 自定义预设 */],
+  calibrationDatasets: [/* 自定义标定 CSV */],
+  drcRules: [(compiled, profile, sim) => []]
+});
+const fluidics = computeFluidicsWindow({
+  viscosity_cp: 10, surfaceTension_mn_m: 32, density_kg_m3: 1050, nozzleDiameter_um: 25
+});
 ```
 
 </details>
@@ -167,8 +179,8 @@ registry.registerDrcRule((compiled, profile, sim) => []);
    **不能直接用于未验证真机点火。** InkWave 导出的是通用教学/仿真格式（SPICE `PWL`、通用 CSV、归一化 AWG CSV），不生成厂商私有二进制文件；上机前必须经由原厂驱动链路与独立电气/热安全验证。
 3. **上传实测示波器 CSV 或实验数据会发送到服务器吗？**
    **不会。** InkWave 是纯前端静态应用，所有仿真、示波器互相关对齐与 CSV 参数拟合全部在你的浏览器本地（及本地 Web Worker）完成，零数据上传。
-4. **如何接入特定厂商的私有格式做内部研究？**
-   请保持本开源仓洁净，在你的本地私有仓库通过 `@inkwave/core` 的 `createRegistry()` 注册私有 `CodecPlugin` 与 `HeadProfile`。
+4. **如何接入特定厂商的私有格式或实验数据做内部研究？**
+   请保持本开源仓洁净，在你的本地私有仓库构造符合 `InkWavePluginPack` 结构的 JSON 包，通过 `@inkwave/core` 的 `createRegistry().registerPluginPack()` 或本地启动变量 `INKWAVE_PLUGIN_PACK_FILE=/path/to/pack.json VITE_PLUGIN_PACK_ENDPOINT=/__inkwave_plugin_pack.json npm run dev` 零分叉挂载到完整工作台。
 
 ---
 
@@ -178,7 +190,7 @@ registry.registerDrcRule((compiled, profile, sim) => []);
 @software{inkwave2026,
   title  = {InkWave: A Clean-Room Open-Source Piezo Inkjet Waveform Workbench},
   year   = {2026},
-  version = {0.2.0},
+  version = {0.3.0},
   url    = {https://github.com/ClimbHillTmr/inkwave}
 }
 ```

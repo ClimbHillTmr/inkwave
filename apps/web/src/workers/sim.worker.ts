@@ -28,6 +28,8 @@ export type WorkerRequest =
       doc: InkWaveDocument;
       csvText: string;
       engine: PhysicsEngineId;
+      fitTauN?: boolean;
+      waveformsById?: Record<string, InkWaveDocument>;
     };
 
 export type WorkerResponse =
@@ -79,8 +81,12 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       self.postMessage(res);
     } else if (msg.type === "calibrate") {
       const points = parseCalibrationCsv(msg.csvText);
-      const result = calibratePhysicsModel(msg.doc, points, msg.engine, (pct) => {
-        self.postMessage({ id: msg.id, type: "calibrateProgress", pct } satisfies WorkerResponse);
+      const result = calibratePhysicsModel(msg.doc, points, msg.engine, {
+        fitTauN: msg.fitTauN ?? true,
+        waveformsById: msg.waveformsById,
+        onProgress: (pct) => {
+          self.postMessage({ id: msg.id, type: "calibrateProgress", pct } satisfies WorkerResponse);
+        }
       });
       self.postMessage({ id: msg.id, type: "calibrateResult", result } satisfies WorkerResponse);
     }
