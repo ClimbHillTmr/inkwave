@@ -157,4 +157,53 @@ describe("physics engines", () => {
     const cal = calibratePhysicsModel(gsDoc, pts, "bogy-talke-1d");
     expect(cal.modelRmse_pl).toBeLessThan(cal.linearBaselineRmse_pl);
   });
+
+  it("matches full forward simulation numerically across cached calibration sweeps for both engines", () => {
+    const baseDoc = parseInkWaveJson5(BUILTIN_PRESETS[5].json5).doc!;
+    const pts = parseCalibrationCsv(SYNTHETIC_CALIBRATION_CSV);
+
+    for (const engine of ["bogy-talke-1d", "lem-helmholtz"] as const) {
+      const cal = calibratePhysicsModel(baseDoc, pts, engine);
+      for (const fit of cal.points) {
+        const ptDoc = structuredClone(baseDoc);
+        delete ptDoc.grayscale;
+        const baseV = ptDoc.pwl!.baseline_v ?? 0;
+        const peak = Math.max(1e-6, ...ptDoc.pwl!.segments.map((s) => Math.abs(s.to_v - baseV)));
+        const scale = fit.point.voltage_v / peak;
+        ptDoc.pwl!.segments = ptDoc.pwl!.segments.map((s) => ({
+          ...s,
+          to_v: baseV + (s.to_v - baseV) * scale,
+          dur_us: s.phase === "dwell" ? fit.point.timing_us : s.dur_us
+        }));
+        const grpScale = cal.groupScales[fit.point.group];
+        const sim = runPhysicsSimulation(compileWaveform(ptDoc, { dt_us: 0.02 }), {
+          engine,
+          dt_us: 0.02,
+          bogyTalke:
+            engine === "bogy-talke-1d"
+              ? {
+                  t_a_us: cal.bestParams.t_a_us,
+                  r_ref: cal.bestParams.r_ref,
+                  p_cap_v: cal.bestParams.p_cap_v,
+                  tau_n_us: cal.bestParams.tau_n_us,
+                  tau_r_us: baseDoc.physics?.bogyTalke?.tau_r_us ?? 0.12,
+                  volume_scale_pl_per_v_us: grpScale
+                }
+              : undefined,
+          lem:
+            engine === "lem-helmholtz"
+              ? {
+                  f_res_khz: cal.bestParams.f_res_khz,
+                  zeta: cal.bestParams.zeta,
+                  gain: baseDoc.physics?.lem?.gain ?? 1.6,
+                  p_cap_v: cal.bestParams.p_cap_v,
+                  tau_n_us: cal.bestParams.tau_n_us,
+                  volume_scale_pl_per_v_us: grpScale
+                }
+              : undefined
+        });
+        expect(Math.abs(fit.predicted_pl - sim.drop_vol_pl)).toBeLessThan(1e-9);
+      }
+    }
+  });
 });

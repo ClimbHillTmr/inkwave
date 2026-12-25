@@ -16,6 +16,78 @@ export const DEFAULT_LEM_PARAMS: LemParams = {
 
 const MIN_SUBDROP_IMPULSE_V_US = 1e-4;
 
+export interface CachedLemPressure {
+  tOut: Float64Array;
+  pOut: Float64Array;
+  dt: number;
+  duration_us: number;
+  nSrc: number;
+  f_res_khz: number;
+  tRelUs: number;
+}
+
+export function computeLemSampleCount(
+  duration_us: number,
+  dt: number,
+  nSrc: number,
+  f_res_khz: number,
+  tau_n_us: number
+): number {
+  const fRes = Math.max(10, Math.min(2000, f_res_khz));
+  const tauN = Math.max(0.02, tau_n_us);
+  const periodUs = 1000 / fRes;
+  const tailExtendUs = Math.min(3.0, Math.max(2.0 * dt, 2.0 * tauN, 0.5 * periodUs));
+  const simEndUs = duration_us + tailExtendUs;
+  return Math.max(nSrc, Math.floor(simEndUs / dt) + 1);
+}
+
+export function prepareLemCalibrationPressure(
+  compiled: CompiledWaveform,
+  f_res_khz: number,
+  zeta: number,
+  gain: number,
+  maxTailTauNUs = 2.0
+): CachedLemPressure {
+  const dt = compiled.dt_us;
+  const vSrc = compiled.v;
+  const nSrc = vSrc.length;
+  const params: LemParams = {
+    ...DEFAULT_LEM_PARAMS,
+    f_res_khz,
+    zeta,
+    gain,
+    tau_n_us: maxTailTauNUs
+  };
+  const { tOut, pOut } = integrateLemPressure(vSrc, compiled.duration_us, dt, params);
+
+  let tRelUs = 0;
+  if (compiled.mode === "pwl") {
+    const relSeg = compiled.segments.find(
+      (s) => s.phase === "release" || s.phase === "reinforce" || s.phase === "eject"
+    );
+    tRelUs = relSeg ? relSeg.tStart_us : compiled.duration_us * 0.25;
+  } else {
+    let sawDraw = false;
+    for (let i = 0; i < nSrc; i++) {
+      if (vSrc[i] > 1e-6) sawDraw = true;
+      else if (sawDraw && vSrc[i] <= 1e-6) {
+        tRelUs = i * dt;
+        break;
+      }
+    }
+  }
+
+  return {
+    tOut,
+    pOut,
+    dt,
+    duration_us: compiled.duration_us,
+    nSrc,
+    f_res_khz: Math.max(10, Math.min(2000, f_res_khz)),
+    tRelUs
+  };
+}
+
 function integrateLemPressure(
   vSrc: Float64Array,
   duration_us: number,

@@ -5,10 +5,19 @@ import type {
   CalibrationPointFit,
   CalibrationResult,
   CompiledWaveform,
-  InkWaveDocument,
-  PhysicsConfig
+  InkWaveDocument
 } from "../types.js";
-import { runPhysicsSimulation } from "./index.js";
+import {
+  computeBogyTalkeSampleCount,
+  integrateNozzleOutflowImpulse,
+  prepareBogyTalkeCalibrationPressure,
+  type CachedBogyTalkePressure
+} from "./bogyTalke.js";
+import {
+  computeLemSampleCount,
+  prepareLemCalibrationPressure,
+  type CachedLemPressure
+} from "./lem.js";
 
 export function parseCalibrationCsv(csvText: string): CalibrationPoint[] {
   const lines = csvText
@@ -202,6 +211,35 @@ export function calibratePhysicsModel(
       : baseDoc.physics?.lem?.tau_n_us ?? 0.45;
   const defaultTauR = baseDoc.physics?.bogyTalke?.tau_r_us ?? 0.12;
   const defaultGain = baseDoc.physics?.lem?.gain ?? 1.6;
+  const maxTailTauN = Math.max(2.0, defaultTauN);
+
+  const btPressureCache = new Map<string, CachedBogyTalkePressure[]>();
+  const lemPressureCache = new Map<string, CachedLemPressure[]>();
+  const rawImpulses = new Float64Array(compiledPoints.length);
+
+  const getBtPressures = (p1: number, p2: number): CachedBogyTalkePressure[] => {
+    const key = `${p1}|${p2}`;
+    let cached = btPressureCache.get(key);
+    if (!cached) {
+      cached = compiledPoints.map((c) =>
+        prepareBogyTalkeCalibrationPressure(c, p1, p2, defaultTauR, maxTailTauN)
+      );
+      btPressureCache.set(key, cached);
+    }
+    return cached;
+  };
+
+  const getLemPressures = (p1: number, p2: number): CachedLemPressure[] => {
+    const key = `${p1}|${p2}`;
+    let cached = lemPressureCache.get(key);
+    if (!cached) {
+      cached = compiledPoints.map((c) =>
+        prepareLemCalibrationPressure(c, p1, p2, defaultGain, maxTailTauN)
+      );
+      lemPressureCache.set(key, cached);
+    }
+    return cached;
+  };
 
   const evalCandidate = (
     p1: number, // t_a_us or f_res_khz
@@ -209,35 +247,37 @@ export function calibratePhysicsModel(
     p3: number, // p_cap_v
     p4: number // tau_n_us
   ): { rmse: number; preds: number[]; scales: Record<string, number> } => {
-    const rawImpulses = compiledPoints.map((c) => {
-      const cfg: PhysicsConfig =
-        engine === "bogy-talke-1d"
-          ? {
-              engine,
-              dt_us,
-              bogyTalke: {
-                t_a_us: p1,
-                r_ref: p2,
-                p_cap_v: p3,
-                tau_n_us: p4,
-                tau_r_us: defaultTauR,
-                volume_scale_pl_per_v_us: 1.0
-              }
-            }
-          : {
-              engine,
-              dt_us,
-              lem: {
-                f_res_khz: p1,
-                zeta: p2,
-                gain: defaultGain,
-                p_cap_v: p3,
-                tau_n_us: p4,
-                volume_scale_pl_per_v_us: 1.0
-              }
-            };
-      return runPhysicsSimulation(c, cfg).vol_impulse_v_us;
-    });
+    if (engine === "bogy-talke-1d") {
+      const traces = getBtPressures(p1, p2);
+      for (let i = 0; i < traces.length; i++) {
+        const tr = traces[i];
+        const nSim = computeBogyTalkeSampleCount(tr.duration_us, tr.dt, tr.nSrc, tr.t_a_us, p4);
+        rawImpulses[i] = integrateNozzleOutflowImpulse(
+          tr.tOut,
+          tr.pOut,
+          nSim,
+          tr.dt,
+          tr.tRelUs,
+          p3,
+          p4
+        );
+      }
+    } else {
+      const traces = getLemPressures(p1, p2);
+      for (let i = 0; i < traces.length; i++) {
+        const tr = traces[i];
+        const nSim = computeLemSampleCount(tr.duration_us, tr.dt, tr.nSrc, tr.f_res_khz, p4);
+        rawImpulses[i] = integrateNozzleOutflowImpulse(
+          tr.tOut,
+          tr.pOut,
+          nSim,
+          tr.dt,
+          tr.tRelUs,
+          p3,
+          p4
+        );
+      }
+    }
 
     const scales: Record<string, number> = {};
     const preds = new Array<number>(points.length).fill(0);
@@ -361,6 +401,34 @@ export function calibratePhysicsModel(
 
   onProgress?.(100);
 
+  const roundedP1 = engine === "bogy-talke-1d" ? Number(bestP1.toFixed(3)) : Number(bestP1.toFixed(2));
+  const roundedP2 = Number(bestP2.toFixed(3));
+  const roundedP3 = Number(bestP3.toFixed(2));
+  const roundedP4 = Number(bestP4.toFixed(3));
+  const finalEval = evalCandidate(roundedP1, roundedP2, roundedP3, roundedP4);
+  if (finalEval.rmse <= bestEval.rmse * 1.05 + 1e-6) {
+    bestEval = finalEval;
+    bestP1 = roundedP1;
+    bestP2 = roundedP2;
+    bestP3 = roundedP3;
+    bestP4 = roundedP4;
+  }
+
+  const bestParams: Record<string, number> =
+    engine === "bogy-talke-1d"
+      ? {
+          t_a_us: bestP1,
+          r_ref: bestP2,
+          p_cap_v: bestP3,
+          tau_n_us: bestP4
+        }
+      : {
+          f_res_khz: bestP1,
+          zeta: bestP2,
+          p_cap_v: bestP3,
+          tau_n_us: bestP4
+        };
+
   const linearPreds = fitLinearBaseline(points);
   let linSqErr = 0;
   const pointFits: CalibrationPointFit[] = points.map((pt, i) => {
@@ -375,21 +443,6 @@ export function calibratePhysicsModel(
   });
   const linearRmse = Math.sqrt(linSqErr / points.length);
   const improvement = bestEval.rmse > 1e-9 ? linearRmse / bestEval.rmse : 1.0;
-
-  const bestParams: Record<string, number> =
-    engine === "bogy-talke-1d"
-      ? {
-          t_a_us: Number(bestP1.toFixed(3)),
-          r_ref: Number(bestP2.toFixed(3)),
-          p_cap_v: Number(bestP3.toFixed(2)),
-          tau_n_us: Number(bestP4.toFixed(3))
-        }
-      : {
-          f_res_khz: Number(bestP1.toFixed(2)),
-          zeta: Number(bestP2.toFixed(3)),
-          p_cap_v: Number(bestP3.toFixed(2)),
-          tau_n_us: Number(bestP4.toFixed(3))
-        };
 
   return {
     engine,

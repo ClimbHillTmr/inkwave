@@ -81,6 +81,125 @@ function integrateNozzleOutflow(
   };
 }
 
+export function integrateNozzleOutflowImpulse(
+  tOut: Float64Array,
+  pOut: Float64Array,
+  nSim: number,
+  dt: number,
+  tRelUs: number,
+  p_cap_v: number,
+  tau_n_us: number
+): number {
+  const pCap = Math.max(0.0, p_cap_v);
+  const tauN = Math.max(0.02, tau_n_us);
+  const end = Math.min(nSim, tOut.length, pOut.length);
+  let q = 0;
+  let volImpulse = 0;
+  let jetting = false;
+
+  for (let k = 0; k < end; k++) {
+    if (tOut[k] < tRelUs) continue;
+    if (!jetting) {
+      if (pOut[k] > pCap) {
+        jetting = true;
+      } else {
+        continue;
+      }
+    }
+    const drive = pOut[k] - pCap;
+    q += (drive - q) * (dt / tauN);
+    if (q > 0) {
+      const dImp = q * dt;
+      volImpulse += dImp;
+    } else {
+      q = 0;
+      jetting = false;
+    }
+  }
+  return volImpulse;
+}
+
+export interface CachedBogyTalkePressure {
+  tOut: Float64Array;
+  pOut: Float64Array;
+  dt: number;
+  duration_us: number;
+  nSrc: number;
+  t_a_us: number;
+  tRelUs: number;
+}
+
+export function computeBogyTalkeSampleCount(
+  duration_us: number,
+  dt: number,
+  nSrc: number,
+  t_a_us: number,
+  tau_n_us: number
+): number {
+  const tA = Math.max(0.05, t_a_us);
+  const tauN = Math.max(0.02, tau_n_us);
+  const tailExtendUs = Math.min(3.0, Math.max(2.0 * dt, 2.0 * tauN, 0.75 * tA));
+  const simEndUs = duration_us + tailExtendUs;
+  return Math.max(nSrc, Math.floor(simEndUs / dt) + 1);
+}
+
+export function prepareBogyTalkeCalibrationPressure(
+  compiled: CompiledWaveform,
+  t_a_us: number,
+  r_ref: number,
+  tau_r_us: number,
+  maxTailTauNUs = 2.0
+): CachedBogyTalkePressure {
+  const dt = compiled.dt_us;
+  const vSrc = compiled.v;
+  const nSrc = vSrc.length;
+  const params: BogyTalkeParams = {
+    ...DEFAULT_BOGY_TALKE_PARAMS,
+    t_a_us,
+    r_ref,
+    tau_n_us: maxTailTauNUs,
+    tau_r_us
+  };
+  const { tOut, pOut, impulses } = computeBogyTalkePressure(
+    vSrc,
+    compiled.baseline_v,
+    compiled.duration_us,
+    dt,
+    params
+  );
+
+  let tRelUs = 0;
+  if (compiled.mode === "pwl") {
+    const relSeg = compiled.segments.find(
+      (s) => s.phase === "release" || s.phase === "reinforce" || s.phase === "eject"
+    );
+    if (relSeg) {
+      tRelUs = relSeg.tStart_us;
+    } else if (impulses.length > 1) {
+      tRelUs = impulses[1].idx * dt;
+    }
+  } else {
+    let sawDraw = false;
+    for (let i = 0; i < nSrc; i++) {
+      if (vSrc[i] > 1e-6) sawDraw = true;
+      else if (sawDraw && vSrc[i] <= 1e-6) {
+        tRelUs = i * dt;
+        break;
+      }
+    }
+  }
+
+  return {
+    tOut,
+    pOut,
+    dt,
+    duration_us: compiled.duration_us,
+    nSrc,
+    t_a_us: Math.max(0.05, t_a_us),
+    tRelUs
+  };
+}
+
 function computeBogyTalkePressure(
   vSrc: Float64Array,
   baseline_v: number,
@@ -122,6 +241,7 @@ function computeBogyTalkePressure(
     tOut[k] = k * dt;
   }
 
+  const expDecayStep = Math.exp(-dt / tau_r_us);
   for (const imp of impulses) {
     const te = imp.idx * dt;
     for (let m = 0; m < 8; m++) {
@@ -132,9 +252,12 @@ function computeBogyTalkePressure(
           ? imp.amp
           : imp.amp * (m % 2 === 0 ? 1 : -1) * Math.pow(r_ref, m - 1) * (1 + r_ref);
       const startK = Math.max(0, Math.ceil((t0 - 1e-12) / dt));
-      for (let k = startK; k < nSim; k++) {
-        const tau = tOut[k] - t0;
-        pOut[k] += step * (1 - Math.exp(-tau / tau_r_us));
+      if (startK < nSim) {
+        let expTerm = Math.exp(-(tOut[startK] - t0) / tau_r_us);
+        for (let k = startK; k < nSim; k++) {
+          pOut[k] += step * (1 - expTerm);
+          expTerm *= expDecayStep;
+        }
       }
     }
   }
