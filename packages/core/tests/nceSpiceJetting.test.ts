@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   BUILTIN_PRESETS,
@@ -20,6 +24,18 @@ function getPresetCompiled(id: string) {
   const parsed = parseInkWaveJson5(preset.json5);
   expect(parsed.ok).toBe(true);
   return { doc: parsed.doc!, compiled: compileWaveform(parsed.doc!) };
+}
+
+function resolveNgspiceBinary(): string | null {
+  for (const candidate of ["ngspice", "/opt/homebrew/bin/ngspice", "/usr/local/bin/ngspice"]) {
+    try {
+      execFileSync(candidate, ["-v"], { stdio: "ignore" });
+      return candidate;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 describe("v0.5.0 multiphysics ROM & one-way nozzle jetting solvers", () => {
@@ -94,10 +110,114 @@ describe("v0.5.0 multiphysics ROM & one-way nozzle jetting solvers", () => {
     expect(cir).toContain("Cm1 nmen 0");
     expect(cir).toContain("D1 nmen ncap diode1");
     expect(cir).toContain(".model diode1 D(");
+    expect(cir).toContain("RS=");
+    expect(cir).toContain(".options gmin=1e-22");
+    expect(cir).toContain(".meas tran p_mid_peak MAX v(nmid)");
+    expect(cir).toContain(".meas tran p_men_peak MAX v(nmen)");
+    expect(cir).toContain(".meas tran vol_m3 INTEG i(Vcap)");
     expect(cir).toContain("Rin_L");
     expect(cir).toContain("Rin_R");
     expect(cir).toContain(".tran");
     expect(cir).toContain(".end");
+
+    // Step segments sharing the same t_us must emit strictly monotonic PWL timestamps
+    const stepCompiled = compileWaveform({
+      name: "step-monotonic",
+      mode: "pwl",
+      pwl: {
+        baseline_v: 0,
+        segments: [
+          { kind: "step", dur_us: 0, to_v: 20, phase: "draw" },
+          { kind: "hold", dur_us: 1.5, to_v: 20, phase: "hold" },
+          { kind: "step", dur_us: 0, to_v: 0, phase: "release" }
+        ]
+      }
+    });
+    const stepCir = exportSpiceChamberNetlist(stepCompiled, DEFAULT_SPICE_LADDER_PARAMS);
+    const pwlBody = stepCir.match(/PWL\(([^)]+)\)/)?.[1] ?? "";
+    const tokens = pwlBody.trim().split(/\s+/);
+    const times: number[] = [];
+    for (let i = 0; i < tokens.length; i += 2) {
+      times.push(Number(tokens[i].replace(/u$/i, "")));
+    }
+    expect(times.length).toBeGreaterThanOrEqual(4);
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i]).toBeGreaterThan(times[i - 1]);
+    }
+  });
+
+  it("cross-validates exported .cir netlist against native ngspice when installed", () => {
+    const ngspiceBin = resolveNgspiceBinary();
+    if (!ngspiceBin) return; // Skip gracefully when ngspice is unavailable
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "inkwave-ngspice-"));
+    try {
+      const parseMeas = (stdout: string, key: string): number => {
+        const m = stdout.match(new RegExp(`${key}\\s*=\\s*([+-]?[0-9.eE+-]+)`));
+        expect(m, `Missing .meas ${key} in ngspice output:\n${stdout}`).not.toBeNull();
+        return Number(m![1]);
+      };
+
+      // 1) Sub-threshold pulse (2 V amplitude): Cm1 isolates charge -> |vol_pL| < 1e-3
+      const subCompiled = compileWaveform({
+        name: "sub-threshold-2v",
+        mode: "pwl",
+        pwl: {
+          baseline_v: 0,
+          segments: [
+            { kind: "ramp", dur_us: 1.0, to_v: 2.0, phase: "draw" },
+            { kind: "hold", dur_us: 3.0, to_v: 2.0, phase: "hold" },
+            { kind: "ramp", dur_us: 1.0, to_v: 0.0, phase: "release" }
+          ]
+        }
+      });
+      const subSim = simulateSpiceLadder(subCompiled, DEFAULT_SPICE_LADDER_PARAMS);
+      const subStopUs = subCompiled.duration_us + 4.0;
+      const subCir = exportSpiceChamberNetlist(subCompiled, DEFAULT_SPICE_LADDER_PARAMS, {
+        tranStop_us: subStopUs
+      });
+      const subPath = join(tmpDir, "sub_threshold.cir");
+      writeFileSync(subPath, subCir, "utf8");
+      const subOut = execFileSync(ngspiceBin, ["-b", subPath], { encoding: "utf8" });
+      const subVolPl = parseMeas(subOut, "vol_m3") * 1e15;
+      const subPMenPa = parseMeas(subOut, "p_men_peak");
+      expect(subSim.drop_vol_pl).toBe(0);
+      expect(Math.abs(subVolPl)).toBeLessThan(1e-3);
+      expect(subPMenPa).toBeLessThan(DEFAULT_SPICE_LADDER_PARAMS.p_cap_pa);
+
+      // 2) Above-threshold unipolar-resonance pulse: compare native ngspice vs RK4 solver
+      const { compiled } = getPresetCompiled("unipolar-resonance");
+      const tsSim = simulateSpiceLadder(compiled, DEFAULT_SPICE_LADDER_PARAMS);
+      const stopUs = compiled.duration_us + 4.0;
+      const activeCir = exportSpiceChamberNetlist(compiled, DEFAULT_SPICE_LADDER_PARAMS, {
+        tranStop_us: stopUs
+      }).replace(
+        ".end",
+        `.meas tran vol_rel_m3 INTEG i(Vcap) from=${tsSim.t_rel_us.toFixed(3)}u to=${stopUs.toFixed(2)}u\n.end`
+      );
+      const activePath = join(tmpDir, "active_resonance.cir");
+      writeFileSync(activePath, activeCir, "utf8");
+      const activeOut = execFileSync(ngspiceBin, ["-b", activePath], { encoding: "utf8" });
+
+      const pMidPeakPa = parseMeas(activeOut, "p_mid_peak");
+      const pMenPeakPa = parseMeas(activeOut, "p_men_peak");
+      const volFullPl = parseMeas(activeOut, "vol_m3") * 1e15;
+      const volRelPl = parseMeas(activeOut, "vol_rel_m3") * 1e15;
+
+      const tsPMenPa = tsSim.p_peak_v_eq * DEFAULT_SPICE_LADDER_PARAMS.pressure_per_v_eq!;
+      const relErrPMen = Math.abs(pMenPeakPa - tsPMenPa) / tsPMenPa;
+      const relErrVolFull = Math.abs(volFullPl - tsSim.drop_vol_pl) / tsSim.drop_vol_pl;
+      const relErrVolRel = Math.abs(volRelPl - tsSim.drop_vol_pl) / tsSim.drop_vol_pl;
+
+      expect(pMidPeakPa).toBeGreaterThan(pMenPeakPa);
+      expect(volFullPl).toBeGreaterThan(0);
+      expect(volRelPl).toBeGreaterThan(0);
+      expect(relErrPMen).toBeLessThan(0.05);
+      expect(relErrVolFull).toBeLessThan(0.1);
+      expect(relErrVolRel).toBeLessThan(0.05);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("runs one-way coupled nozzle breakup cleanly for no-ejection, active pulse, and cross-cut shortening", () => {

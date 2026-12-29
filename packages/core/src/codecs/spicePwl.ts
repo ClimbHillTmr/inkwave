@@ -10,9 +10,13 @@ export function exportSpicePwl(compiled: CompiledWaveform, sourceName = "Vdrive"
 }
 
 export interface SpiceChamberNetlistOptions {
-  /** SPICE diode saturation current parameter (default 1e-11) */
+  /** SPICE diode saturation current parameter (default 1e-14) */
   diodeIs?: number;
-  /** SPICE diode emission coefficient N (default 65000, Sivaramakrishnan & Boltryk 2014) */
+  /**
+   * SPICE diode emission coefficient N (default 200, giving ~5.2 Pa thermal voltage
+   * for a crisp knee above the explicit Vcap threshold source). Note: standalone
+   * zero-Vcap decks use N=65000 per Sivaramakrishnan & Boltryk (2014).
+   */
   diodeN?: number;
   /** Transient stop time in microseconds (default duration + 6 us) */
   tranStop_us?: number;
@@ -24,6 +28,9 @@ export interface SpiceChamberNetlistOptions {
  * Exports a runnable Ngspice/LTspice .cir equivalent circuit netlist for the symmetric
  * Chamber/2 4-section distributed RLC ladder + meniscus capillary compliance (Cm1) +
  * Laplace threshold rectifier diode (D1) driven by a PWL(...) waveform source.
+ *
+ * Uses explicit Vcap Laplace threshold with RS = 0.45 * r_n to mirror diodeJetFlow().
+ * Standalone zero-Vcap decks in literature use N=65000.
  *
  * Literature basis:
  *   S. Sivaramakrishnan & P. Boltryk, COMSOL Conference Cambridge (2014).
@@ -39,11 +46,21 @@ export function exportSpiceChamberNetlist(
   const baseV = compiled.baseline_v;
   const tranStopUs = options?.tranStop_us ?? Math.max(10, compiled.duration_us + 6);
   const tranStepNs = options?.tranStep_ns ?? 20;
-  const diodeIs = options?.diodeIs ?? 1e-11;
-  const diodeN = options?.diodeN ?? 65000;
+  const diodeIs = options?.diodeIs ?? 1e-14;
+  const diodeN = options?.diodeN ?? 200;
+  const rJet = Math.max(1e9, 0.45 * p.r_n);
 
+  // Enforce strictly monotonic emitted PWL timestamps (offset duplicates by +0.1 ns)
+  let lastTUs = -Infinity;
   const pwlPairs = compiled.breakpoints
-    .map((bp) => `${bp.t_us.toFixed(4)}u ${(-gain * (bp.v - baseV)).toFixed(2)}`)
+    .map((bp) => {
+      let tUs = Number(bp.t_us.toFixed(4));
+      if (Number.isFinite(lastTUs) && tUs <= lastTUs + 1e-6) {
+        tUs = Number((lastTUs + 1e-4).toFixed(4));
+      }
+      lastTUs = tUs;
+      return `${tUs.toFixed(4)}u ${(-gain * (bp.v - baseV)).toFixed(2)}`;
+    })
     .join(" ");
 
   const lines: string[] = [
@@ -94,9 +111,14 @@ export function exportSpiceChamberNetlist(
   lines.push(`Vcap ncap 0 ${p.p_cap_pa.toFixed(2)}`);
   lines.push(`D1 nmen ncap diode1`);
   lines.push(`Rleak nmen 0 1e18`);
-  lines.push(`.model diode1 D(IS=${diodeIs.toExponential(2)} N=${diodeN})`);
+  lines.push(`.model diode1 D(IS=${diodeIs.toExponential(2)} N=${diodeN} RS=${rJet.toExponential(4)})`);
   lines.push(``);
+  lines.push(`.options gmin=1e-22 abstol=1e-18 chgtol=1e-24 vntol=1e-6 reltol=1e-4 method=gear`);
   lines.push(`.tran ${tranStepNs.toFixed(1)}n ${tranStopUs.toFixed(2)}u`);
+  // In SPICE convention, i(Vcap) is positive flowing ncap -> 0 when D1 conducts forward
+  lines.push(`.meas tran p_mid_peak MAX v(nmid)`);
+  lines.push(`.meas tran p_men_peak MAX v(nmen)`);
+  lines.push(`.meas tran vol_m3 INTEG i(Vcap)`);
   lines.push(`.end`);
   return lines.join("\n") + "\n";
 }
