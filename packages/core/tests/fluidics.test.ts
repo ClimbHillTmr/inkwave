@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeFluidicsWindow } from "../src/index.js";
+import { DEFAULT_MENISCUS_HEURISTIC, computeFluidicsWindow } from "../src/index.js";
 
 describe("dimensionless fluidics & jetting-window advisor", () => {
   it("computes exact Oh, Z, We, Re, Laplace P_cap, and T_a for a classic printable ink", () => {
@@ -70,6 +70,72 @@ describe("dimensionless fluidics & jetting-window advisor", () => {
         surfaceTension_mn_m: 30,
         density_kg_m3: 1000,
         nozzleDiameter_um: 25
+      })
+    ).toThrow(RangeError);
+  });
+
+  it("annotates default [-22%, -12%]·P_cap meniscus window explicitly as an unreferenced empirical heuristic", () => {
+    const res = computeFluidicsWindow({
+      viscosity_cp: 10,
+      surfaceTension_mn_m: 32,
+      density_kg_m3: 1050,
+      nozzleDiameter_um: 25
+    });
+    expect(res.meniscus_window_source).toBe("heuristic");
+    expect(res.meniscus_window_provenance.level).toBe("assumption");
+    expect(res.meniscus_window_provenance.uncertain).toBe(true);
+    expect(res.meniscus_window_provenance.source).toContain("no literature citation");
+    expect(DEFAULT_MENISCUS_HEURISTIC.provenance.level).toBe("assumption");
+  });
+
+  it("supports measured plugin-pack meniscus window overrides and warns on weeping or air-ingestion bounds", () => {
+    const measured = computeFluidicsWindow({
+      viscosity_cp: 10,
+      surfaceTension_mn_m: 32,
+      density_kg_m3: 1050,
+      nozzleDiameter_um: 25,
+      meniscusOverride: {
+        window_mbar: [-18, -8],
+        label: "Measured recirculation manifold window",
+        provenance: {
+          level: "measured",
+          source: "Synthetic unit-test bench pressure sweep",
+          date: "2026-12-29"
+        }
+      }
+    });
+    expect(measured.meniscus_window_source).toBe("override");
+    expect(measured.recommended_meniscus_mbar).toEqual([-18, -8]);
+    expect(measured.meniscus_window_provenance.level).toBe("measured");
+    expect(measured.warnings).toEqual([]);
+
+    const unsafe = computeFluidicsWindow({
+      viscosity_cp: 10,
+      surfaceTension_mn_m: 32,
+      density_kg_m3: 1050,
+      nozzleDiameter_um: 25,
+      meniscusOverride: {
+        window_mbar: [-60, 2],
+        provenance: {
+          level: "measured",
+          source: "Unsafe test bounds",
+          date: "2026-12-29"
+        }
+      }
+    });
+    expect(unsafe.warnings.some((w) => w.includes("weeping"))).toBe(true);
+    expect(unsafe.warnings.some((w) => w.includes("air ingestion"))).toBe(true);
+
+    expect(() =>
+      computeFluidicsWindow({
+        viscosity_cp: 10,
+        surfaceTension_mn_m: 32,
+        density_kg_m3: 1050,
+        nozzleDiameter_um: 25,
+        meniscusOverride: {
+          window_mbar: [-5, -15],
+          provenance: { level: "measured", source: "Inverted", date: "2026-12-29" }
+        }
       })
     ).toThrow(RangeError);
   });

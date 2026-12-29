@@ -1,6 +1,38 @@
-import type { FluidicsInput, FluidicsRegime, FluidicsResult } from "../types.js";
+import type {
+  FluidicsInput,
+  FluidicsRegime,
+  FluidicsResult,
+  MeniscusWindowOverride
+} from "../types.js";
 
 const DEFAULT_ACOUSTIC_SPEED_M_S = 1200;
+const PROVENANCE_DATE = "2026-12-29";
+
+/**
+ * Empirical meniscus negative-pressure heuristic (`[-22%, -12%] · P_cap`, clamped to `[-35, -1.0] mbar`).
+ *
+ * NOTE: This window is strictly an empirical engineering heuristic with NO literature citation.
+ * Actual static/recirculating meniscus backpressure windows depend strongly on printhead manifold
+ * architecture, recirculation flow differential, nozzle-plate wetting, and ink degassing.
+ * Override with a datasheet or measured operating window via `input.meniscusOverride` or
+ * `InkWavePluginPack.fluidicsOverrides`.
+ */
+export const DEFAULT_MENISCUS_HEURISTIC: MeniscusWindowOverride = {
+  fractionOfPCap: [-0.22, -0.12],
+  clamp_mbar: [-35.0, -1.0],
+  minLaplaceWarn_mbar: 25.0,
+  label: "Empirical Laplace-fraction heuristic",
+  provenance: {
+    level: "assumption",
+    source:
+      "InkWave empirical heuristic ([-22%, -12%] · P_cap clamped to [-35, -1] mbar; no literature citation)",
+    date: PROVENANCE_DATE,
+    applicability:
+      "Preliminary non-recirculating capillary estimate only; replace with head datasheet or measured operating window via InkWavePluginPack",
+    notes: "Heuristic fallback without literature citation",
+    uncertain: true
+  }
+};
 
 function assertPositiveFinite(value: number, name: string): void {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
@@ -40,14 +72,76 @@ export function computeFluidicsWindow(input: FluidicsInput): FluidicsResult {
   const laplace_p_cap_pa = (4 * sigma_n_m) / d_m;
   const laplace_p_cap_mbar = laplace_p_cap_pa * 1e-2;
 
-  // Safe textbook negative meniscus backpressure window inside Laplace margin:
-  // ~[-22%, -12%] of P_cap, bounded to avoid deep degassing or weeping near 0 mbar.
-  const minMeniscus = Number(Math.max(-35, -0.22 * laplace_p_cap_mbar).toFixed(2));
-  const maxMeniscus = Number(Math.min(-1.0, -0.12 * laplace_p_cap_mbar).toFixed(2));
-  const recommended_meniscus_mbar: [number, number] =
-    minMeniscus <= maxMeniscus ? [minMeniscus, maxMeniscus] : [maxMeniscus, minMeniscus];
-
   const warnings: string[] = [];
+
+  // Resolve meniscus holding backpressure window: explicit override (plugin/measured) vs empirical heuristic.
+  const override = input.meniscusOverride;
+  let recommended_meniscus_mbar: [number, number];
+  let meniscus_window_source: "heuristic" | "override";
+  let meniscus_window_provenance = { ...DEFAULT_MENISCUS_HEURISTIC.provenance };
+  const minLaplaceWarn = override?.minLaplaceWarn_mbar ?? DEFAULT_MENISCUS_HEURISTIC.minLaplaceWarn_mbar ?? 25;
+
+  if (override?.window_mbar) {
+    const [wMin, wMax] = override.window_mbar;
+    if (!Number.isFinite(wMin) || !Number.isFinite(wMax) || wMin > wMax) {
+      throw new RangeError(
+        "meniscusOverride.window_mbar must be a finite [min_mbar, max_mbar] tuple with min <= max"
+      );
+    }
+    recommended_meniscus_mbar = [Number(wMin.toFixed(2)), Number(wMax.toFixed(2))];
+    meniscus_window_source = "override";
+    meniscus_window_provenance = { ...override.provenance };
+    if (wMax > 0) {
+      warnings.push(
+        `Meniscus override upper bound (${wMax.toFixed(2)} mbar > 0) implies positive gauge pressure and nozzle weeping risk.`
+      );
+    }
+    if (Math.abs(wMin) >= laplace_p_cap_mbar) {
+      warnings.push(
+        `Meniscus override lower bound (${wMin.toFixed(2)} mbar) meets or exceeds Laplace breakthrough pressure (${laplace_p_cap_mbar.toFixed(1)} mbar): air ingestion risk.`
+      );
+    }
+  } else if (override?.fractionOfPCap) {
+    const [fMin, fMax] = override.fractionOfPCap;
+    if (!Number.isFinite(fMin) || !Number.isFinite(fMax) || fMin > fMax) {
+      throw new RangeError(
+        "meniscusOverride.fractionOfPCap must be a finite [minFrac, maxFrac] tuple with min <= max"
+      );
+    }
+    const clamp = override.clamp_mbar;
+    let lo = fMin * laplace_p_cap_mbar;
+    let hi = fMax * laplace_p_cap_mbar;
+    if (clamp) {
+      lo = Math.max(clamp[0], lo);
+      hi = Math.min(clamp[1], hi);
+    }
+    const minMeniscus = Number(lo.toFixed(2));
+    const maxMeniscus = Number(hi.toFixed(2));
+    recommended_meniscus_mbar =
+      minMeniscus <= maxMeniscus ? [minMeniscus, maxMeniscus] : [maxMeniscus, minMeniscus];
+    meniscus_window_source = "override";
+    meniscus_window_provenance = { ...override.provenance };
+    if (recommended_meniscus_mbar[1] > 0) {
+      warnings.push(
+        `Meniscus override upper bound (${recommended_meniscus_mbar[1].toFixed(2)} mbar > 0) implies positive gauge pressure and nozzle weeping risk.`
+      );
+    }
+    if (Math.abs(recommended_meniscus_mbar[0]) >= laplace_p_cap_mbar) {
+      warnings.push(
+        `Meniscus override lower bound (${recommended_meniscus_mbar[0].toFixed(2)} mbar) meets or exceeds Laplace breakthrough pressure (${laplace_p_cap_mbar.toFixed(1)} mbar): air ingestion risk.`
+      );
+    }
+  } else {
+    // Empirical heuristic (NO literature citation): [-22%, -12%] of P_cap clamped to [-35, -1.0] mbar.
+    const [fMin, fMax] = DEFAULT_MENISCUS_HEURISTIC.fractionOfPCap!;
+    const [cMin, cMax] = DEFAULT_MENISCUS_HEURISTIC.clamp_mbar!;
+    const minMeniscus = Number(Math.max(cMin, fMin * laplace_p_cap_mbar).toFixed(2));
+    const maxMeniscus = Number(Math.min(cMax, fMax * laplace_p_cap_mbar).toFixed(2));
+    recommended_meniscus_mbar =
+      minMeniscus <= maxMeniscus ? [minMeniscus, maxMeniscus] : [maxMeniscus, minMeniscus];
+    meniscus_window_source = "heuristic";
+  }
+
   let regime: FluidicsRegime;
   if (z_number < 1) {
     regime = "viscous-damped";
@@ -73,9 +167,9 @@ export function computeFluidicsWindow(input: FluidicsInput): FluidicsResult {
     );
   }
 
-  if (laplace_p_cap_mbar < 25) {
+  if (laplace_p_cap_mbar < minLaplaceWarn) {
     warnings.push(
-      `Low Laplace capillary pressure (${laplace_p_cap_mbar.toFixed(1)} mbar < 25 mbar): heightened sensitivity to meniscus vacuum drift and air ingestion.`
+      `Low Laplace capillary pressure (${laplace_p_cap_mbar.toFixed(1)} mbar < ${minLaplaceWarn} mbar): heightened sensitivity to meniscus vacuum drift and air ingestion.`
     );
   }
 
@@ -115,6 +209,8 @@ export function computeFluidicsWindow(input: FluidicsInput): FluidicsResult {
     acoustic_period_ta_us,
     regime,
     recommended_meniscus_mbar,
+    meniscus_window_source,
+    meniscus_window_provenance,
     warnings
   };
 }

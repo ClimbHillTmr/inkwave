@@ -249,20 +249,20 @@ export const BUILTIN_PRESETS: BuiltinPreset[] = [
 }`
   },
   {
-    id: "shared-wall-fine-crosscut",
-    title: "7. Fine-Drop Shared-Wall (~1 pL + Cross-Cut)",
-    titleZh: "7. 微滴共享壁主动切尾波（~1 pL 级合成）",
-    summary: "Synthetic fine-cavity (~1 pL class) shared-wall pulse using active cross-cut tail to curb ligament satellites in low-viscosity fluids.",
-    summaryZh: "纯合成 ~1 pL 级微腔共享壁波形：利用主动反相切尾缩短出流尾丝，抑制低黏高 Z 墨水卫星滴。",
+    id: "shared-wall-crosscut",
+    title: "7. Shared-Wall Active Cross-Cut Tail (~3 pL Synthetic)",
+    titleZh: "7. 共享壁主动切尾波（~3 pL 级纯合成）",
+    summary: "Synthetic shared-wall pulse using an active cross-cut tail to curb ligament satellites in low-viscosity fluids.",
+    summaryZh: "纯合成共享壁波形：利用主动反相切尾缩短出流尾丝，抑制低黏高 Z 墨水卫星滴。",
     category: "shared-wall",
     json5: `{
-  // Synthetic textbook ~1 pL class shared-wall waveform with active cross-cut tail
-  name: "Fine-Drop Shared-Wall (~1 pL Cross-Cut)",
+  // Synthetic textbook shared-wall waveform with active cross-cut tail
+  name: "Shared-Wall Active Cross-Cut",
   mode: "shared-wall",
-  headProfileId: "generic-shared-wall-fine",
+  headProfileId: "generic-shear-sharedwall",
   sharedWall: {
-    sclk_ns: 180,
-    drive_v: 16.0,
+    sclk_ns: 200,
+    drive_v: 18.0,
     phaseCount: 3,
     alignment: "right-aligned",
     tracks: {
@@ -272,13 +272,13 @@ export const BUILTIN_PRESETS: BuiltinPreset[] = [
     }
   },
   triggers: [
-    { name: "FIRE_GATE", kind: "gate", pulses: [{ start_us: 0.18, dur_us: 4.32, label: "SLOT" }] },
-    { name: "STROBE", kind: "strobe", pulses: [{ start_us: 3.4, dur_us: 0.25, label: "CAM" }] }
+    { name: "FIRE_GATE", kind: "gate", pulses: [{ start_us: 0.2, dur_us: 4.8, label: "SLOT" }] },
+    { name: "STROBE", kind: "strobe", pulses: [{ start_us: 3.8, dur_us: 0.25, label: "CAM" }] }
   ],
   physics: {
     engine: "bogy-talke-1d",
     dt_us: 0.01,
-    bogyTalke: { t_a_us: 1.8, r_ref: 0.72, p_cap_v: 16.5, tau_n_us: 0.4, tau_r_us: 0.12, volume_scale_pl_per_v_us: 0.04 }
+    bogyTalke: { t_a_us: 2.0, r_ref: 0.7, p_cap_v: 16.0, tau_n_us: 0.45, tau_r_us: 0.14, volume_scale_pl_per_v_us: 0.2 }
   }
 }`
   },
@@ -415,25 +415,25 @@ export const BUILTIN_PRESETS: BuiltinPreset[] = [
   // Synthetic textbook shared-wall waveform with gentle sub-capillary off-channel tickle
   name: "Shared-Wall Meniscus Agitation (vOff Safe)",
   mode: "shared-wall",
-  headProfileId: "generic-shared-wall-fine",
+  headProfileId: "generic-shear-sharedwall",
   sharedWall: {
-    sclk_ns: 140,
-    drive_v: 15.0,
+    sclk_ns: 220,
+    drive_v: 18.0,
     phaseCount: 3,
     alignment: "right-aligned",
     tracks: {
-      activeOn:  "01..........0...................",
-      inactive:  "0.............1.....0...........",
-      activeOff: "0.............1.....0....10....."
+      activeOn:  "01.......0..............",
+      inactive:  "0..........1....0.......",
+      activeOff: "0..........1....0...10.."
     }
   },
   triggers: [
-    { name: "OFF_TICKLE", kind: "strobe", pulses: [{ start_us: 3.5, dur_us: 0.14, label: "AGIT" }] }
+    { name: "OFF_TICKLE", kind: "strobe", pulses: [{ start_us: 4.4, dur_us: 0.22, label: "AGIT" }] }
   ],
   physics: {
     engine: "bogy-talke-1d",
     dt_us: 0.01,
-    bogyTalke: { t_a_us: 1.8, r_ref: 0.72, p_cap_v: 16.5, tau_n_us: 0.4, tau_r_us: 0.22, volume_scale_pl_per_v_us: 0.04 }
+    bogyTalke: { t_a_us: 2.0, r_ref: 0.7, p_cap_v: 16.0, tau_n_us: 0.45, tau_r_us: 0.4, volume_scale_pl_per_v_us: 0.2 }
   }
 }`
   }

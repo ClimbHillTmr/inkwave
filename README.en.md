@@ -4,7 +4,7 @@
 
 [简体中文](./README.md) · **English**
 
-[![Version](https://img.shields.io/badge/Version-v0.3.0-205b6d.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v0.4.0-205b6d.svg)](CHANGELOG.md)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3c565f.svg)](LICENSE)
 [![Core](https://img.shields.io/badge/Core-Zero--DOM%20TypeScript-506872.svg)](packages/core)
@@ -99,17 +99,17 @@ Declare relative durations (`dur_us`) or slew rates (`slew_v_per_us`) without ma
 | Module | Details |
 | :--- | :--- |
 | **Dual Paradigms** | Unified physical time axis (`µs`/`ns`) for **Continuous PWL Trapezoids** (`dur_us`/`slew_v_per_us` + `GL0..GLk` grayscale overlay) and **Generic Shared-Wall Differential** (`b1/b2/b0` → $\pm V/0$ with **RJH right-aligned / LHJ left-aligned** multi-slot grayscale) + trigger/strobe lanes. |
-| **Dual `float64` Physics + Fluidics Advisor** | **Bogy & Talke (1984) 1D Acoustic Cavity** + **Helmholtz LEM (RLC RK4)** with **multi-subdrop lobe accumulation** (`subdrop_volumes_pl`), unclipped settling tail, and shared-wall **off-channel (`vOff`) non-jetting simulation**; plus analytical **Dimensionless Fluidics Advisor** (`Oh`, `Z`, `We`, `Re`, Laplace `P_cap`, `T_a = L/c_eff`). |
-| **Web Worker Analytics** | **1D/2D Parameter Sweep Heatmaps** (Drop Volume vs. Residual Ringing, stale-request guarding) and **4-Parameter Multi-Topology CSV Calibration** (fits `tau_n_us`, broadened `T_a ∈ [1.2, 6.0] µs`, honors `waveform_id`, benchmarked vs linear baseline). |
-| **Bidirectional Editing & Zero-Fork Plugins** | CodeMirror 6 JSON5 (comment-preserving patching), full 6-parameter physics sliders, canvas dragging + `ErrorBoundary` crash protection, and **`InkWavePluginPack`** runtime loading (local JSON import or `INKWAVE_PLUGIN_PACK_FILE` middleware) for external profiles, presets & datasets without forking. |
-| **11-Rule DRC Linter** | Voltage bounds, slew limits (including `step` jumps), min duration, baseline return, shared-wall zero concurrent edges & equal-length check, **off-channel jetting risk (`off-channel-jetting-risk`)**, slot-aware $f_{\max}$ + target-DPI scan speed (`mm/s`), capacitive power, and residual RMS grade. |
+| **Dual `float64` Physics + Literature Advisors** | **Bogy & Talke (1984) 1D Acoustic Cavity** + **Helmholtz LEM (RLC RK4)** with **multi-subdrop lobe accumulation**, momentum-flux drop velocity, and shared-wall **off-channel (`vOff`)** simulation; **Dimensionless Fluidics Advisor** (`Oh`, `Z`, `We`, `P_cap`, `T_a`; default negative-pressure window disclosed as an uncited heuristic); plus **Voit (2011)** phase-neighbor crosstalk, **Ravasio (2016) + Hoath (2018)** meniscus recovery/first-drop latency (`>1000 ms` out-of-domain guard), and **Hoath (2015)** `R(f)/R(N,f)` advisors (see [docs/DESIGN.md](docs/DESIGN.md)). |
+| **Web Worker Analytics** | **1D/2D Dual Volume–Velocity Sweep Heatmaps** (`pL`, `m/s`, `RMS`, flagging **Reinhold 2010** `Vol✓ / Vel✗` traps), **4-Parameter Time-Domain CSV Calibration**, and **Hoath (2015) Frequency-Response (`f_H / Q`) Fitting** — 100% local, zero upload. |
+| **Bidirectional Editing & v2 Zero-Fork Plugins** | CodeMirror 6 JSON5 (comment-preserving patching), parameter provenance badges (`official_spec` / `literature` / `measured` / `textbook` / `assumption`), canvas dragging + `ErrorBoundary`, and **`InkWavePluginPack` v2** runtime overrides (profiles, crosstalk, latency, freq priors, fluidics window, dataset `kind`) without forking. |
+| **DRC Linter & Provenance Gate** | Voltage/slew/duration/baseline checks, shared-wall edge constraints, **off-channel jetting risk (`0.85` placeholder heuristic)**, **same-phase crosstalk dose check**, **assumption provenance warnings (`--allow-assumption-provenance` to downgrade)**, slot-aware $f_{\max}$ + DPI scan speed (`mm/s`). |
 | **Open I/O & Exports** | Watermark-free **SVG** (3 skins), **300/600 DPI PNG**, **True Vector PDF**, **SPICE `PWL(...)` import/export**, **CSV import/export**, **AWG `[-1, 1]` CSV**, **Oscilloscope CSV auto-align & RMSE**, **URL Hash Share**, and **Python/Matplotlib scripts**. |
 
 ---
 
 ## Intended Use Cases & Conceptual Ecosystem Mapping
 
-* **Domains**: Nanoimprint Lithography (NIL), printed electronics & OLED/QLED patterning, bioprinting & microfluidics, ceramic/metal 3D binder jetting, university acoustics/inkjet courses, and publication-grade figure authoring.
+* **Domains**: Printed electronics & OLED/QLED patterning, functional coatings & graphic jetting, bioprinting & microfluidics, ceramic/metal 3D binder jetting, university acoustics/inkjet courses, and publication-grade figure authoring.
 
 > **Nominative Fair Use Only — No Binary Compatibility or Endorsement Implied**
 > InkWave implements **generic textbook physical paradigms** only and does **not** decode, generate, or imply compatibility with proprietary vendor binaries or protocols.
@@ -131,10 +131,13 @@ npm run dev         # Launch local Web Workbench
 
 # Zero-DOM CLI rendering, info, linting, sweeping & calibration
 node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en --compare base.json5
-node packages/cli/dist/cli.js info wave.json5 --dpi 2520
-node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn
-node packages/cli/dist/cli.js sweep wave.json5 --format csv -o sweep.csv
+node packages/cli/dist/cli.js info wave.json5 --dpi 1200 --idle-ms 20
+node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn --allow-assumption-provenance --neighbor-firing both-phase
+node packages/cli/dist/cli.js latency --idle-ms 50 --amp-v 24 --profile generic-shared-wall-mid
+node packages/cli/dist/cli.js sweep wave.json5 --vol-min 5 --vol-max 7 --vel-min 5 --vel-max 8 --format csv -o sweep.csv
 node packages/cli/dist/cli.js calibrate wave.json5 --data cal.csv -o fit.json
+node packages/cli/dist/cli.js calibrate --mode freq --n-pulses 10 -o freq_fit.json
+node packages/cli/dist/cli.js --plugin-pack /abs/path/local-pack.json lint wave.json5
 ```
 
 <details>
@@ -187,7 +190,7 @@ const fluidics = computeFluidicsWindow({
 @software{inkwave2026,
   title   = {InkWave: A Clean-Room Open-Source Piezo Inkjet Waveform Workbench},
   year    = {2026},
-  version = {0.3.0},
+  version = {0.4.0},
   url     = {https://github.com/ClimbHillTmr/inkwave}
 }
 ```

@@ -18,3 +18,5 @@ export * from "./lem.js";
 export * from "./sweep.js";
 export * from "./calibrate.js";
 export * from "./fluidics.js";
+export * from "./crosstalk.js";
+export * from "./meniscusLatency.js";

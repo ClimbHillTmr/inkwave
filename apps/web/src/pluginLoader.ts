@@ -57,6 +57,47 @@ export function parseAndValidatePluginPackText(text: string): {
   return validatePluginPack(raw);
 }
 
+/**
+ * Returns concise, non-sensitive capability tags for UI banners without exposing
+ * any raw private model coefficients or operating points.
+ */
+export function summarizePluginPackCapabilities(pack: InkWavePluginPack): string[] {
+  const caps: string[] = [];
+  if (pack.headProfiles && pack.headProfiles.length > 0) {
+    caps.push(`${pack.headProfiles.length} ${pack.headProfiles.length === 1 ? "profile" : "profiles"}`);
+  }
+  if (pack.headProfileOverrides && pack.headProfileOverrides.length > 0) {
+    caps.push(
+      `${pack.headProfileOverrides.length} ${pack.headProfileOverrides.length === 1 ? "profile override" : "profile overrides"}`
+    );
+  }
+  if (pack.presets && pack.presets.length > 0) {
+    caps.push(`${pack.presets.length} ${pack.presets.length === 1 ? "preset" : "presets"}`);
+  }
+  if (pack.calibrationDatasets && pack.calibrationDatasets.length > 0) {
+    const freqCount = pack.calibrationDatasets.filter((d) => d.kind === "frequency-response").length;
+    const timeCount = pack.calibrationDatasets.length - freqCount;
+    if (timeCount > 0) caps.push(`${timeCount} time-cal`);
+    if (freqCount > 0) caps.push(`${freqCount} freq-cal`);
+  }
+  if (pack.crosstalkOverrides && pack.crosstalkOverrides.length > 0) {
+    caps.push("crosstalk");
+  }
+  if (pack.meniscusLatencyOverrides && pack.meniscusLatencyOverrides.length > 0) {
+    caps.push("latency");
+  }
+  if (pack.frequencyResponsePriors && pack.frequencyResponsePriors.length > 0) {
+    caps.push("f_H/Q priors");
+  }
+  if (pack.fluidicsOverrides && pack.fluidicsOverrides.length > 0) {
+    caps.push("fluidics window");
+  }
+  if (pack.drcRules && pack.drcRules.length > 0) {
+    caps.push(`${pack.drcRules.length} DRC`);
+  }
+  return caps;
+}
+
 async function fetchValidatedPack(
   url: string,
   fetchFn: typeof fetch

@@ -1,13 +1,14 @@
-import type { DrcReport, SimulationResult } from "@inkwave/core";
+import type { DrcReport, HeadProfile, SimulationResult } from "@inkwave/core";
 import { DICT, formatDrcMessage, type Lang } from "../i18n/dict.js";
 
 interface Props {
   report: DrcReport;
   sim: SimulationResult;
+  profile?: HeadProfile;
   lang: Lang;
 }
 
-export function DrcMetricsStrip({ report, sim, lang }: Props) {
+export function DrcMetricsStrip({ report, sim, profile, lang }: Props) {
   const t = DICT[lang];
   const m = report.metrics;
 
@@ -37,12 +38,17 @@ export function DrcMetricsStrip({ report, sim, lang }: Props) {
 
   const offMargin = m.offChannelMargin_v_eq;
   const offPeak = m.offChannelPeak_v_eq;
+  const warnRatio = m.offChannelWarnRatioUsed ?? profile?.offChannelWarnRatio ?? 0.85;
+  const warnRatioLevel = m.offChannelWarnRatioProvenanceLevel ?? "assumption";
+  const isOffRatioPlaceholder = warnRatioLevel === "assumption";
+  const warnMarginThreshold = sim.p_cap_v * Math.max(0, 1 - warnRatio);
+
   const offColor =
     offMargin === null
       ? "var(--muted)"
       : offMargin <= 0
         ? "var(--danger)"
-        : offMargin < sim.p_cap_v * 0.15
+        : offMargin < warnMarginThreshold
           ? "var(--warn)"
           : "var(--sage)";
 
@@ -52,9 +58,14 @@ export function DrcMetricsStrip({ report, sim, lang }: Props) {
         <div
           className="px-3 py-2 space-y-0.5"
           title={
-            sim.subdrop_volumes_pl.length > 0
-              ? `Lobes (pL): ${sim.subdrop_volumes_pl.map((v) => v.toFixed(2)).join(" + ")}`
-              : undefined
+            [
+              sim.drop_vel_m_s > 0 ? `v ≈ ${sim.drop_vel_m_s.toFixed(2)} m/s` : null,
+              sim.subdrop_volumes_pl.length > 0
+                ? `Lobes (pL): ${sim.subdrop_volumes_pl.map((v) => v.toFixed(2)).join(" + ")}`
+                : null
+            ]
+              .filter(Boolean)
+              .join(" · ") || undefined
           }
         >
           <div className="iw-text-sm text-[var(--muted)] truncate">{t.dropVol}</div>
@@ -63,11 +74,13 @@ export function DrcMetricsStrip({ report, sim, lang }: Props) {
               {sim.drop_vol_pl.toFixed(2)}{" "}
               <span className="iw-text-sm font-normal text-[var(--muted)]">pL</span>
             </span>
-            {sim.subdrop_count > 1 && (
-              <span className="iw-text-sm text-[var(--muted)]">
-                {sim.subdrop_count}×
+            {sim.drop_vel_m_s > 0 ? (
+              <span className="iw-text-sm text-[var(--muted)] truncate">
+                {sim.drop_vel_m_s.toFixed(1)} m/s
               </span>
-            )}
+            ) : sim.subdrop_count > 1 ? (
+              <span className="iw-text-sm text-[var(--muted)]">{sim.subdrop_count}×</span>
+            ) : null}
           </div>
         </div>
 
@@ -87,9 +100,26 @@ export function DrcMetricsStrip({ report, sim, lang }: Props) {
           </div>
         </div>
 
-        <div className="px-3 py-2 space-y-0.5">
-          <div className="iw-text-sm text-[var(--muted)] truncate">
-            {offPeak !== null ? t.offChannelMargin : t.peakSlew}
+        <div
+          className="px-3 py-2 space-y-0.5"
+          title={
+            offPeak !== null
+              ? `Warn threshold: ${(warnRatio * 100).toFixed(0)}% P_cap (${isOffRatioPlaceholder ? t.offChannelPlaceholderNote : warnRatioLevel})`
+              : undefined
+          }
+        >
+          <div className="flex items-center justify-between gap-1">
+            <span className="iw-text-sm text-[var(--muted)] truncate">
+              {offPeak !== null ? t.offChannelMargin : t.peakSlew}
+            </span>
+            {offPeak !== null && isOffRatioPlaceholder && (
+              <span
+                className="text-[10px] px-1 rounded bg-[var(--warn-soft)] text-[var(--warn)] font-medium shrink-0"
+                title={t.offChannelPlaceholderNote}
+              >
+                {warnRatio.toFixed(2)}*
+              </span>
+            )}
           </div>
           {offPeak !== null && offMargin !== null ? (
             <div className="flex items-baseline justify-between gap-1">
@@ -137,6 +167,12 @@ export function DrcMetricsStrip({ report, sim, lang }: Props) {
   );
 }
 
+const SEVERITY_ORDER: Record<"error" | "warn" | "info", number> = {
+  error: 0,
+  warn: 1,
+  info: 2
+};
+
 export function DrcIssuesCard({
   report,
   lang
@@ -145,6 +181,10 @@ export function DrcIssuesCard({
   lang: Lang;
 }) {
   const t = DICT[lang];
+  const infoCount = report.issues.filter((i) => i.severity === "info").length;
+  const sortedIssues = [...report.issues].sort(
+    (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]
+  );
 
   return (
     <div className="iw-card px-3.5 py-2.5 space-y-1.5 tabular-nums shrink-0">
@@ -152,21 +192,21 @@ export function DrcIssuesCard({
         <h3 className="m-0 font-semibold iw-text-body text-[var(--ink)]">{t.drcChecks}</h3>
         <span className="iw-text-sm text-[var(--muted)]">
           {lang === "zh"
-            ? `${report.errorCount} 错误 · ${report.warnCount} 提示`
-            : `${report.errorCount} errors · ${report.warnCount} warnings`}
+            ? `${report.errorCount} 错误 · ${report.warnCount} 提示${infoCount > 0 ? ` · ${infoCount} 说明` : ""}`
+            : `${report.errorCount} errors · ${report.warnCount} warnings${infoCount > 0 ? ` · ${infoCount} info` : ""}`}
         </span>
       </div>
 
-      {report.issues.length === 0 ? (
+      {sortedIssues.length === 0 ? (
         <div className="iw-text-sm text-[var(--sage)] font-medium">{t.drcClean}</div>
       ) : (
-        <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-1 max-h-[68px] overflow-y-auto pr-1">
-          {report.issues.map((iss, i) => {
+        <div className="divide-y divide-[var(--line)] border-t border-[var(--line)] pt-1 max-h-[112px] overflow-y-auto pr-1">
+          {sortedIssues.map((iss, i) => {
             const isErr = iss.severity === "error";
             const isInfo = iss.severity === "info";
             return (
               <div
-                key={i}
+                key={`${iss.id}-${i}`}
                 className="py-1 iw-text-sm flex items-baseline gap-2"
                 style={{
                   color: isErr ? "var(--danger)" : isInfo ? "var(--accent)" : "var(--warn)"
@@ -197,10 +237,10 @@ export function DrcIssuesCard({
   );
 }
 
-export function DrcPanel({ report, sim, lang }: Props) {
+export function DrcPanel({ report, sim, profile, lang }: Props) {
   return (
     <div className="space-y-2.5">
-      <DrcMetricsStrip report={report} sim={sim} lang={lang} />
+      <DrcMetricsStrip report={report} sim={sim} profile={profile} lang={lang} />
       <DrcIssuesCard report={report} lang={lang} />
     </div>
   );

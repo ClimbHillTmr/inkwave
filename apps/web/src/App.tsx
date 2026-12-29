@@ -10,6 +10,7 @@ import {
   parseInkWaveJson5,
   parseOscilloscopeCsv,
   patchJson5Number,
+  resolveCrosstalkModelFromOverride,
   runDrc,
   runPhysicsSimulation,
   serializeInkWaveJson5,
@@ -47,7 +48,7 @@ import { PiezoSchematicWidget } from "./components/PiezoSchematicWidget.js";
 import { ScopeOverlayModal } from "./components/ScopeOverlayModal.js";
 import { SweepPanel } from "./components/SweepPanel.js";
 import { DICT, type Lang } from "./i18n/dict.js";
-import { loadStartupPluginPacks } from "./pluginLoader.js";
+import { loadStartupPluginPacks, summarizePluginPackCapabilities } from "./pluginLoader.js";
 import { decodeStateFromHash } from "./utils/urlShare.js";
 
 function detectInitialLang(): Lang {
@@ -146,8 +147,13 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [registryRev]
   );
-  const allDatasets = useMemo(
-    () => registryRef.current.getAllCalibrationDatasets(),
+  const timeDatasets = useMemo(
+    () => registryRef.current.getCalibrationDatasets("time-domain"),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registryRev]
+  );
+  const freqDatasets = useMemo(
+    () => registryRef.current.getCalibrationDatasets("frequency-response"),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [registryRev]
   );
@@ -253,6 +259,26 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [activeDoc.headProfileId, registryRev]
   );
+  const activeCrosstalkOverride = useMemo(
+    () => registryRef.current.getCrosstalkOverride(activeProfile.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeProfile.id, registryRev]
+  );
+  const activeLatencyOverride = useMemo(
+    () => registryRef.current.getMeniscusLatencyOverride(activeProfile.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeProfile.id, registryRev]
+  );
+  const activeFreqPrior = useMemo(
+    () => registryRef.current.getFrequencyResponsePrior(activeProfile.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeProfile.id, registryRev]
+  );
+  const activeFluidicsOverride = useMemo(
+    () => registryRef.current.getFluidicsOverride(activeProfile.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeProfile.id, registryRev]
+  );
   const effectivePhysics = activeDoc.physics ?? activeProfile.defaultPhysics;
 
   // Crash-safe compile + simulate + DRC pipeline (prevents blank screen on malformed inputs)
@@ -261,8 +287,18 @@ export function App() {
     try {
       const compiled = compileWaveform(activeDoc, { grayscaleLevel });
       const sim = runPhysicsSimulation(compiled, effectivePhysics);
+      const phaseFactor = Math.max(
+        1,
+        compiled.sharedWall?.phaseCount ?? activeProfile.phaseCount ?? 1
+      );
+      const crosstalkConfig = resolveCrosstalkModelFromOverride(
+        activeCrosstalkOverride,
+        phaseFactor
+      );
       const drcReport = runDrc(compiled, activeProfile, sim, {
-        customRules: registryRef.current.drcRules
+        customRules: registryRef.current.drcRules,
+        crosstalkConfig,
+        crosstalkNeighbors: activeDoc.crosstalk?.neighbors
       });
       const okRes: SafePipelineResult = { compiled, sim, drcReport, runtimeError: null };
       lastGoodPipelineRef.current = okRes;
@@ -279,7 +315,7 @@ export function App() {
       return { compiled: fallbackComp, sim: fallbackSim, drcReport: fallbackDrc, runtimeError: msg };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDoc, grayscaleLevel, effectivePhysics, activeProfile, registryRev]);
+  }, [activeDoc, grayscaleLevel, effectivePhysics, activeProfile, activeCrosstalkOverride, registryRev]);
 
   const { compiled, sim, drcReport, runtimeError } = pipeline;
   const editorErrors = useMemo(
@@ -382,6 +418,42 @@ export function App() {
         }
       };
     }
+    commitText(serializeInkWaveJson5(next));
+    setMainTab("workbench");
+  };
+
+  const handleApplyFreqParams = (f_h_khz: number, q_factor: number) => {
+    const next = structuredClone(activeDoc);
+    const activeEng: PhysicsEngineId = next.physics?.engine ?? activeProfile.defaultPhysics.engine;
+    const prevBt = next.physics?.bogyTalke ?? activeProfile.defaultPhysics.bogyTalke ?? {
+      t_a_us: 2.2,
+      r_ref: 0.72,
+      p_cap_v: 15,
+      tau_n_us: 0.45,
+      tau_r_us: 0.12,
+      volume_scale_pl_per_v_us: 0.18
+    };
+    const prevLem = next.physics?.lem ?? activeProfile.defaultPhysics.lem ?? {
+      f_res_khz: 180,
+      zeta: 0.18,
+      gain: 1.6,
+      p_cap_v: 15,
+      tau_n_us: 0.45,
+      volume_scale_pl_per_v_us: 0.18
+    };
+    next.physics = {
+      ...next.physics,
+      engine: activeEng,
+      bogyTalke: {
+        ...prevBt,
+        t_a_us: Number((500 / Math.max(1, f_h_khz)).toFixed(3))
+      },
+      lem: {
+        ...prevLem,
+        f_res_khz: Number(f_h_khz.toFixed(2)),
+        zeta: Number((1 / (2 * Math.max(0.5, q_factor))).toFixed(4))
+      }
+    };
     commitText(serializeInkWaveJson5(next));
     setMainTab("workbench");
   };
@@ -558,30 +630,38 @@ export function App() {
           <div className="border-t border-[var(--line)] bg-[var(--surface-subtle)] px-3 sm:px-4 py-1 iw-text-sm">
             <div className="max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
-                {activePluginPacks.map((pack) => (
-                  <span
-                    key={pack.id}
-                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
-                  >
-                    <Package size={12} />
-                    <span>
-                      {t.pluginActive}: {pack.name}
-                      {pack.version ? ` v${pack.version}` : ""}
-                    </span>
-                    {pack.notice && (
-                      <span className="text-[var(--ink-secondary)] font-normal">
-                        · {pack.notice}
-                      </span>
-                    )}
-                    <button
-                      className="ml-1 text-[var(--muted)] hover:text-[var(--danger)]"
-                      onClick={() => handleUnloadPluginPack(pack.id)}
-                      title="Unload plugin pack"
+                {activePluginPacks.map((pack) => {
+                  const caps = summarizePluginPackCapabilities(pack);
+                  return (
+                    <span
+                      key={pack.id}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded border border-[var(--accent-border)] bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
                     >
-                      ×
-                    </button>
-                  </span>
-                ))}
+                      <Package size={12} />
+                      <span>
+                        {t.pluginActive}: {pack.name}
+                        {pack.version ? ` v${pack.version}` : ""}
+                      </span>
+                      {caps.length > 0 && (
+                        <span className="text-[var(--ink-secondary)] font-normal">
+                          · {caps.join(" · ")}
+                        </span>
+                      )}
+                      {pack.notice && (
+                        <span className="text-[var(--muted)] font-normal">
+                          · {pack.notice}
+                        </span>
+                      )}
+                      <button
+                        className="ml-1 text-[var(--muted)] hover:text-[var(--danger)]"
+                        onClick={() => handleUnloadPluginPack(pack.id)}
+                        title="Unload plugin pack"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
                 {pluginErrors.map((e, i) => (
                   <span key={i} className="text-[var(--danger)]">
                     {e}
@@ -642,6 +722,9 @@ export function App() {
                       onImportPluginPack={handleImportPluginPack}
                       grayscaleLevel={grayscaleLevel}
                       onChangeGrayscaleLevel={setGrayscaleLevel}
+                      crosstalkOverride={activeCrosstalkOverride}
+                      sim={sim}
+                      maxScanSpeed_mm_s={drcReport.metrics.maxScanSpeed_mm_s}
                       lang={lang}
                     />
                   )}
@@ -771,34 +854,45 @@ export function App() {
                 />
               )}
 
-              <DrcMetricsStrip report={drcReport} sim={sim} lang={lang} />
+              <DrcMetricsStrip report={drcReport} sim={sim} profile={activeProfile} lang={lang} />
             </section>
           </div>
         )}
 
         {mainTab === "sweep" && (
-          <SweepPanel doc={activeDoc} physics={effectivePhysics} lang={lang} />
+          <SweepPanel doc={activeDoc} physics={effectivePhysics} profile={activeProfile} lang={lang} />
         )}
 
         {mainTab === "calibrate" && (
           <CalibrationPanel
             doc={activeDoc}
-            datasets={allDatasets}
+            datasets={timeDatasets}
+            freqDatasets={freqDatasets}
+            freqPrior={activeFreqPrior}
             presets={allPresets}
             lang={lang}
             onApplyParams={handleApplyFittedParams}
+            onApplyFreqParams={handleApplyFreqParams}
           />
         )}
 
         {mainTab === "fluidics" && (
-          <FluidicsPanel lang={lang} onApplyTaUs={handleApplyTaFromFluidics} />
+          <FluidicsPanel
+            lang={lang}
+            doc={activeDoc}
+            profile={activeProfile}
+            sim={sim}
+            fluidicsOverride={activeFluidicsOverride}
+            latencyOverride={activeLatencyOverride}
+            onApplyTaUs={handleApplyTaFromFluidics}
+          />
         )}
       </main>
 
       {/* Compact Single-Line Safety & Clean-Room Footer */}
       <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-1.5 px-4 iw-text-sm text-[var(--muted)] shrink-0">
         <div className="max-w-[1520px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-1">
-          <span>MIT License · InkWave v0.3.0 Clean-Room Open-Source Project</span>
+          <span>MIT License · InkWave v0.4.0 Clean-Room Open-Source Project</span>
           <span className="truncate max-w-full">{t.disclaimer}</span>
         </div>
       </footer>

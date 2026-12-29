@@ -11,9 +11,13 @@ export const DEFAULT_BOGY_TALKE_PARAMS: BogyTalkeParams = {
   p_cap_v: 15.0,
   tau_n_us: 0.45,
   tau_r_us: 0.12,
-  volume_scale_pl_per_v_us: 0.18
+  volume_scale_pl_per_v_us: 0.18,
+  nozzle_diameter_um: 25.0,
+  velocity_efficiency: 0.85
 };
 
+const DEFAULT_NOZZLE_DIAMETER_UM = 25.0;
+const DEFAULT_VELOCITY_EFFICIENCY = 0.85;
 const MIN_SUBDROP_IMPULSE_V_US = 1e-4;
 
 function integrateNozzleOutflow(
@@ -23,23 +27,30 @@ function integrateNozzleOutflow(
   tRelUs: number,
   p_cap_v: number,
   tau_n_us: number,
-  volScale: number
+  volScale: number,
+  nozzleDiameterUm: number,
+  velocityEfficiency: number
 ): {
   qOut: Float64Array;
   volImpulse: number;
   qPeak: number;
   tJetUs: number;
   subdropVolumesPl: number[];
+  subdropVelocitiesMS: number[];
+  dropVelMS: number;
+  subdropVelSpreadMS: number;
 } {
   const nSim = tOut.length;
   const qOut = new Float64Array(nSim);
   let q = 0;
   let volImpulse = 0;
   let currentLobeImpulse = 0;
+  let currentLobeQ2Impulse = 0;
   let qPeak = 0;
   let jetting = false;
   let tJetUs = 0;
   const subdropImpulses: number[] = [];
+  const subdropQ2Impulses: number[] = [];
 
   for (let k = 0; k < nSim; k++) {
     if (tOut[k] < tRelUs) continue;
@@ -57,27 +68,60 @@ function integrateNozzleOutflow(
       const dImp = q * dt;
       volImpulse += dImp;
       currentLobeImpulse += dImp;
+      currentLobeQ2Impulse += q * q * dt;
       tJetUs += dt;
       if (q > qPeak) qPeak = q;
     } else {
       if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
         subdropImpulses.push(currentLobeImpulse);
+        subdropQ2Impulses.push(currentLobeQ2Impulse);
       }
       currentLobeImpulse = 0;
+      currentLobeQ2Impulse = 0;
       q = 0;
       jetting = false;
     }
   }
   if (currentLobeImpulse >= MIN_SUBDROP_IMPULSE_V_US) {
     subdropImpulses.push(currentLobeImpulse);
+    subdropQ2Impulses.push(currentLobeQ2Impulse);
   }
+
+  // Momentum-flux averaged 1D orifice velocity per lobe:
+  //   A_n = (pi / 4) * D_n^2 [um^2], 1 pL / (us * um^2) = 1000 m/s
+  //   v_lobe = kappa_v * (1000 * s_V / A_n) * (integral(q^2 dt) / integral(q dt))
+  const areaUm2 = (Math.PI / 4) * nozzleDiameterUm * nozzleDiameterUm;
+  const velFactor = velocityEfficiency * ((1000 * volScale) / areaUm2);
+  const subdropVolumesPl = subdropImpulses.map((imp) => imp * volScale);
+  const subdropVelocitiesMS = subdropImpulses.map((imp, idx) =>
+    imp > 0 ? velFactor * (subdropQ2Impulses[idx] / imp) : 0
+  );
+
+  let weightedVelNum = 0;
+  let totalSubVol = 0;
+  let minVel = Infinity;
+  let maxVel = -Infinity;
+  for (let j = 0; j < subdropVolumesPl.length; j++) {
+    const vj = subdropVolumesPl[j];
+    const uj = subdropVelocitiesMS[j];
+    weightedVelNum += vj * uj;
+    totalSubVol += vj;
+    if (uj < minVel) minVel = uj;
+    if (uj > maxVel) maxVel = uj;
+  }
+  const dropVelMS = totalSubVol > 0 ? weightedVelNum / totalSubVol : 0;
+  const subdropVelSpreadMS =
+    subdropVelocitiesMS.length >= 2 ? Math.max(0, maxVel - minVel) : 0;
 
   return {
     qOut,
     volImpulse,
     qPeak,
     tJetUs,
-    subdropVolumesPl: subdropImpulses.map((imp) => imp * volScale)
+    subdropVolumesPl,
+    subdropVelocitiesMS,
+    dropVelMS,
+    subdropVelSpreadMS
   };
 }
 
@@ -281,6 +325,14 @@ export function simulateBogyTalke1D(
   const p_cap_v = Math.max(0.0, params.p_cap_v);
   const tau_n_us = Math.max(0.02, params.tau_n_us);
   const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const nozzleDiameterUm = Math.max(
+    1.0,
+    params.nozzle_diameter_um ?? DEFAULT_NOZZLE_DIAMETER_UM
+  );
+  const velocityEfficiency = Math.max(
+    0.05,
+    Math.min(2.0, params.velocity_efficiency ?? DEFAULT_VELOCITY_EFFICIENCY)
+  );
   const dt = compiled.dt_us;
   const vSrc = compiled.v;
   const nSrc = vSrc.length;
@@ -315,14 +367,25 @@ export function simulateBogyTalke1D(
     }
   }
 
-  const { qOut, volImpulse, qPeak, tJetUs, subdropVolumesPl } = integrateNozzleOutflow(
+  const {
+    qOut,
+    volImpulse,
+    qPeak,
+    tJetUs,
+    subdropVolumesPl,
+    subdropVelocitiesMS,
+    dropVelMS,
+    subdropVelSpreadMS
+  } = integrateNozzleOutflow(
     tOut,
     pOut,
     dt,
     tRelUs,
     p_cap_v,
     tau_n_us,
-    volScale
+    volScale,
+    nozzleDiameterUm,
+    velocityEfficiency
   );
 
   let pPeak = 0;
@@ -358,7 +421,10 @@ export function simulateBogyTalke1D(
     q_peak_proxy: qPeak,
     vol_impulse_v_us: volImpulse,
     drop_vol_pl: volImpulse * volScale,
+    drop_vel_m_s: dropVelMS,
     subdrop_volumes_pl: subdropVolumesPl,
+    subdrop_velocities_m_s: subdropVelocitiesMS,
+    subdrop_vel_spread_m_s: subdropVelSpreadMS,
     subdrop_count: subdropVolumesPl.length,
     t_jet_us: tJetUs,
     residual_rms_v_eq: resRms,
@@ -374,6 +440,14 @@ export function simulateBogyTalkeOffChannel(
   const p_cap_v = Math.max(0.0, params.p_cap_v);
   const tau_n_us = Math.max(0.02, params.tau_n_us);
   const volScale = Math.max(0.001, params.volume_scale_pl_per_v_us ?? 0.18);
+  const nozzleDiameterUm = Math.max(
+    1.0,
+    params.nozzle_diameter_um ?? DEFAULT_NOZZLE_DIAMETER_UM
+  );
+  const velocityEfficiency = Math.max(
+    0.05,
+    Math.min(2.0, params.velocity_efficiency ?? DEFAULT_VELOCITY_EFFICIENCY)
+  );
   const vOff = compiled.vOff;
 
   if (!vOff) {
@@ -414,7 +488,9 @@ export function simulateBogyTalkeOffChannel(
     0,
     p_cap_v,
     tau_n_us,
-    volScale
+    volScale,
+    nozzleDiameterUm,
+    velocityEfficiency
   );
 
   return {

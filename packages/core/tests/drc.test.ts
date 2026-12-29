@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_OFF_CHANNEL_WARN_RATIO,
   compileWaveform,
+  createDefaultCrosstalkModel,
   getHeadProfileById,
   getPresetDocument,
   parseInkWaveJson5,
@@ -91,9 +93,9 @@ describe("DRC linter", () => {
 
     // Now overdrive activeOff with a full resonant draw+release pulse so off-channel would eject!
     const badOffDoc = structuredClone(safeDoc);
-    badOffDoc.sharedWall!.tracks.activeOff = "01..........0...................";
-    badOffDoc.sharedWall!.tracks.inactive  = "0.............1.....0...........";
-    badOffDoc.sharedWall!.tracks.activeOn  = "01..........0...................";
+    badOffDoc.sharedWall!.tracks.activeOff = "01.........0............";
+    badOffDoc.sharedWall!.tracks.inactive  = "0............1.....0....";
+    badOffDoc.sharedWall!.tracks.activeOn  = "01.........0............";
     const badCompiled = compileWaveform(badOffDoc);
     const badSim = runPhysicsSimulation(badCompiled, badOffDoc.physics);
     const badReport = runDrc(badCompiled, safeProfile, badSim);
@@ -111,7 +113,7 @@ describe("DRC linter", () => {
     const sim = runPhysicsSimulation(compiled, rjhDoc.physics);
 
     const report360 = runDrc(compiled, profile, sim, { targetDpi: 360 });
-    const report2520 = runDrc(compiled, profile, sim, { targetDpi: 2520 });
+    const report1440 = runDrc(compiled, profile, sim, { targetDpi: 1440 });
 
     // 60 samples * 0.22 us = 13.2 us * 3 phases = 39.6 us -> fMax ≈ 25.25 kHz
     expect(report360.metrics.slotCount).toBe(3);
@@ -120,9 +122,66 @@ describe("DRC linter", () => {
       report360.metrics.fMax_khz * 1000 * (25.4 / 360),
       2
     );
-    expect(report2520.metrics.maxScanSpeed_mm_s).toBeCloseTo(
-      report360.metrics.maxScanSpeed_mm_s / 7,
+    expect(report1440.metrics.maxScanSpeed_mm_s).toBeCloseTo(
+      report360.metrics.maxScanSpeed_mm_s / 4,
       2
     );
+  });
+
+  it("audits parameter provenance (missing vs assumption) and honors allowAssumptionProvenance", () => {
+    const uniDoc = getPresetDocument("unipolar-resonance")!;
+    const compiled = compileWaveform(uniDoc);
+    const profile = getHeadProfileById(uniDoc.headProfileId);
+    const sim = runPhysicsSimulation(compiled, uniDoc.physics);
+
+    const strictReport = runDrc(compiled, profile, sim);
+    expect(strictReport.metrics.provenanceSummary).toBeDefined();
+    expect(strictReport.metrics.provenanceSummary!.missingCount).toBe(0);
+    expect(strictReport.metrics.provenanceSummary!.assumptionCount).toBeGreaterThan(0);
+    const warnIssue = strictReport.issues.find((i) => i.id === "provenance-assumption");
+    expect(warnIssue?.severity).toBe("warn");
+
+    const relaxedReport = runDrc(compiled, profile, sim, { allowAssumptionProvenance: true });
+    const infoIssue = relaxedReport.issues.find((i) => i.id === "provenance-assumption");
+    expect(infoIssue?.severity).toBe("info");
+
+    // Custom profile without provenance triggers provenance-missing warning
+    const bareProfile = { ...structuredClone(profile), provenance: undefined, provenanceDefault: undefined };
+    const missingReport = runDrc(compiled, bareProfile, sim);
+    expect(missingReport.metrics.provenanceSummary!.missingCount).toBeGreaterThan(0);
+    expect(missingReport.issues.some((i) => i.id === "provenance-missing")).toBe(true);
+  });
+
+  it("runs Voit (2011) same-phase crosstalk DRC and exposes offChannelWarnRatio provenance", () => {
+    const agitDoc = getPresetDocument("shared-wall-meniscus-agitation")!;
+    const compiled = compileWaveform(agitDoc);
+    const profile = getHeadProfileById(agitDoc.headProfileId);
+    const sim = runPhysicsSimulation(compiled, agitDoc.physics);
+
+    const report = runDrc(compiled, profile, sim);
+    expect(report.metrics.offChannelWarnRatioUsed).toBe(DEFAULT_OFF_CHANNEL_WARN_RATIO);
+    expect(report.metrics.offChannelWarnRatioProvenanceLevel).toBe("assumption");
+    expect(report.metrics.crosstalkDoseDeviationPct).toBeCloseTo(6.0, 2);
+    expect(report.metrics.crosstalkVelocityDeviationPct).toBeCloseTo(9.0, 2);
+
+    const ctWarn = report.issues.find((i) => i.id === "same-phase-crosstalk-dose-deviation");
+    expect(ctWarn?.severity).toBe("warn");
+    expect(ctWarn?.params.isPlaceholderModel).toBe(1);
+
+    // High measured coupling exceeds doseErrorPct (10%) -> error
+    const highCt = createDefaultCrosstalkModel(3);
+    highCt.provenance = {
+      level: "measured",
+      source: "Synthetic unit-test high-crosstalk override",
+      date: "2026-12-29"
+    };
+    highCt.weights = [
+      { deltaNozzle: -3, deltaCycle: 0, weightVel: -0.08, weightVol: -0.06, kind: "same-phase" },
+      { deltaNozzle: 3, deltaCycle: 0, weightVel: -0.08, weightVol: -0.06, kind: "same-phase" }
+    ];
+    const errReport = runDrc(compiled, profile, sim, { crosstalkConfig: highCt });
+    const ctErr = errReport.issues.find((i) => i.id === "same-phase-crosstalk-dose-deviation");
+    expect(ctErr?.severity).toBe("error");
+    expect(ctErr?.params.isPlaceholderModel).toBe(0);
   });
 });

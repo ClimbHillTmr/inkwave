@@ -5,6 +5,11 @@ import type {
   CalibrationPointFit,
   CalibrationResult,
   CompiledWaveform,
+  FrequencyCalibrationOptions,
+  FrequencyCalibrationPointFit,
+  FrequencyCalibrationResult,
+  FrequencySweepPoint,
+  HoathFrequencyParams,
   InkWaveDocument
 } from "../types.js";
 import {
@@ -452,5 +457,480 @@ export function calibratePhysicsModel(
     linearBaselineRmse_pl: linearRmse,
     improvementFactor: improvement,
     points: pointFits
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Hoath (2015) Analytical Frequency-Response Model & (f_H, Q) Calibration Mode
+// ---------------------------------------------------------------------------
+// Literature basis:
+//   S. D. Hoath, "A Simple Model for DoD Inkjet Frequency Response",
+//   Proc. IS&T NIP31 / Digital Fabrication 2015, pp. 8–12 (2015).
+//
+// Governing closed-form equations (pulse width ≈ OPW = 1 / (2 * f_H), zero phase offset φ = 0):
+//   OPW = 1 / (2 * f_H)   (OPW_us = 500 / f_H_khz)
+//   B   ≈ f_H / Q         (flat operating bandwidth)
+//   a(f) = 2 * pi * f_H * sqrt(1 - 1 / (4 * Q^2)) / f   (damped Helmholtz oscillator, Q > 0.5)
+//        or 2 * pi * f_H / f                             (high-Q undamped simplification)
+//   b(f) = pi * f_H / (Q * f)
+//   D(a, b) = (1 - exp(-b))^2 + 4 * exp(-b) * sin^2(a / 2)   [= 1 + exp(-2b) - 2*cos(a)*exp(-b)]
+//   R(f)    = (1 - cos(a) * exp(-b)) / D(a, b)
+//   R(N, f) = ((1 - cos(a)*exp(-b))*(1 - cos(N*a)*exp(-N*b)) + sin(a)*sin(N*a)*exp(-(N+1)*b)) / D(a, b)
+//
+// Clean-room & non-misattribution notice:
+//   The built-in SYNTHETIC_FREQ_SWEEP_CSV below uses purely synthetic GS6-scale textbook parameters
+//   (6 pL sub-drop class, f_H = 140 kHz, Q = 5.0, OPW ≈ 3.57 µs, v0 = 6.0 m/s; nozzle scaling
+//   referenced to Jackson & Condie 2019 GS12 = 35 µm). It is NOT hardware-measured data.
+//   Do NOT attribute XJ1001's public Hoath (2015) parameters (f_H ≈ 188 kHz, Q ≈ 6.5–7) to any
+//   other printhead model.
+
+export const SYNTHETIC_FREQ_SWEEP_CSV = `# Purely synthetic GS6-scale Hoath (2015) frequency-sweep benchmark (NOT measured hardware data)
+# Synthetic generator: f_H = 140 kHz (OPW = 3.571 us), Q = 5.0, v0 = 6.0 m/s, 6 pL class (nozzle scaled from Jackson & Condie 2019 GS12 = 35 um)
+freq_khz,drop_vel_m_s,group
+5,6.0058,gs6_synthetic
+8,6.0129,gs6_synthetic
+10,5.9916,gs6_synthetic
+12,5.9864,gs6_synthetic
+14,6.0226,gs6_synthetic
+16,6.0007,gs6_synthetic
+18,5.9826,gs6_synthetic
+20,6.0689,gs6_synthetic
+22,5.9598,gs6_synthetic
+24,6.0482,gs6_synthetic
+26,5.8564,gs6_synthetic
+28,6.2709,gs6_synthetic
+30,5.8122,gs6_synthetic
+32,5.7557,gs6_synthetic
+35,6.5114,gs6_synthetic
+38,5.6879,gs6_synthetic
+40,5.4130,gs6_synthetic
+44,6.3272,gs6_synthetic
+46.7,7.0598,gs6_synthetic
+50,6.0707,gs6_synthetic
+54,5.0886,gs6_synthetic
+58,5.0160,gs6_synthetic
+64,6.3497,gs6_synthetic
+70,8.3898,gs6_synthetic`;
+
+function computeHoathAB(
+  freq_khz: number,
+  f_h_khz: number,
+  q_factor: number,
+  dampedFrequency: boolean
+): { a: number; b: number } {
+  if (!Number.isFinite(freq_khz) || freq_khz <= 0) {
+    throw new RangeError("freq_khz must be a strictly positive finite number");
+  }
+  if (!Number.isFinite(f_h_khz) || f_h_khz <= 0) {
+    throw new RangeError("f_h_khz must be a strictly positive finite number");
+  }
+  const minQ = dampedFrequency ? 0.5001 : 0.1;
+  if (!Number.isFinite(q_factor) || q_factor <= minQ) {
+    throw new RangeError(`q_factor must be > ${minQ} for underdamped Helmholtz response`);
+  }
+  const dampFactor = dampedFrequency ? Math.sqrt(1 - 1 / (4 * q_factor * q_factor)) : 1.0;
+  const a = (2 * Math.PI * f_h_khz * dampFactor) / freq_khz;
+  const b = (Math.PI * f_h_khz) / (q_factor * freq_khz);
+  return { a, b };
+}
+
+/**
+ * Evaluates Hoath (2015) steady-state continuous-train frequency response R(f)
+ * using the cancellation-free denominator D(a, b) = (1 - e^-b)^2 + 4 e^-b sin^2(a/2).
+ */
+export function evaluateHoathSteadyStateR(
+  freq_khz: number,
+  f_h_khz: number,
+  q_factor: number,
+  dampedFrequency = true
+): number {
+  const { a, b } = computeHoathAB(freq_khz, f_h_khz, q_factor, dampedFrequency);
+  if (b > 50) return 1.0;
+  const eb = Math.exp(-b);
+  const sinHalf = Math.sin(0.5 * a);
+  const oneMinusEb = 1 - eb;
+  const denom = oneMinusEb * oneMinusEb + 4 * eb * sinHalf * sinHalf;
+  if (denom <= 1e-18) return 1.0;
+  return (1 - Math.cos(a) * eb) / denom;
+}
+
+/**
+ * Evaluates Hoath (2015) finite N-pulse burst frequency response R(N, f).
+ * Exact closed-form equivalence: R(N, f) === sum_{k=0}^{N-1} exp(-k*b) * cos(k*a).
+ * Guarantees R(1, f) === 1 and lim_{N -> Infinity} R(N, f) === R(f).
+ */
+export function evaluateHoathBurstR(
+  freq_khz: number,
+  nPulses: number,
+  f_h_khz: number,
+  q_factor: number,
+  dampedFrequency = true
+): number {
+  if (!Number.isFinite(nPulses)) {
+    return evaluateHoathSteadyStateR(freq_khz, f_h_khz, q_factor, dampedFrequency);
+  }
+  const N = Math.round(nPulses);
+  if (N < 1) {
+    throw new RangeError("nPulses must be an integer >= 1 (or Infinity for steady state)");
+  }
+  if (N === 1) {
+    // Validate inputs then return exact analytical limit 1
+    computeHoathAB(freq_khz, f_h_khz, q_factor, dampedFrequency);
+    return 1.0;
+  }
+  const { a, b } = computeHoathAB(freq_khz, f_h_khz, q_factor, dampedFrequency);
+  if (b > 50) return 1.0;
+  const eb = Math.exp(-b);
+  const sinHalf = Math.sin(0.5 * a);
+  const oneMinusEb = 1 - eb;
+  const denom = oneMinusEb * oneMinusEb + 4 * eb * sinHalf * sinHalf;
+  if (denom <= 1e-18) return N;
+
+  const nb = N * b;
+  const eNb = nb > 700 ? 0 : Math.exp(-nb);
+  const eN1b = nb + b > 700 ? 0 : Math.exp(-(nb + b));
+  const num =
+    (1 - Math.cos(a) * eb) * (1 - Math.cos(N * a) * eNb) +
+    Math.sin(a) * Math.sin(N * a) * eN1b;
+  return num / denom;
+}
+
+export function parseFrequencySweepCsv(csvText: string): FrequencySweepPoint[] {
+  const lines = csvText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("#"));
+  if (lines.length < 2) {
+    throw new Error("Frequency-sweep CSV must contain a header and at least 1 data row");
+  }
+  const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+  const idxF = headers.findIndex(
+    (h) => h === "freq_khz" || h === "frequency_khz" || h === "f_khz" || h === "freq"
+  );
+  const idxResp = headers.findIndex(
+    (h) =>
+      h === "response" ||
+      h === "drop_vel_m_s" ||
+      h === "velocity_m_s" ||
+      h === "vel_m_s" ||
+      h === "drop_vol_pl" ||
+      h === "volume_pl" ||
+      h === "relative_response" ||
+      h === "ratio"
+  );
+  const idxN = headers.findIndex((h) => h === "n_pulses" || h === "burst_n" || h === "npulses");
+  const idxGroup = headers.findIndex((h) => h === "group" || h === "batch");
+
+  if (idxF < 0 || idxResp < 0) {
+    throw new Error(
+      "Frequency-sweep CSV requires columns: freq_khz and (drop_vel_m_s | drop_vol_pl | response)"
+    );
+  }
+
+  const respHeader = headers[idxResp];
+  const observable: FrequencySweepPoint["observable"] =
+    respHeader.includes("vel")
+      ? "velocity_m_s"
+      : respHeader.includes("vol")
+        ? "drop_vol_pl"
+        : "ratio";
+
+  const pts: FrequencySweepPoint[] = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = lines[i].split(",").map((c) => c.trim());
+    const freq_khz = Number(cols[idxF]);
+    const response = Number(cols[idxResp]);
+    if (!Number.isFinite(freq_khz) || freq_khz <= 0 || !Number.isFinite(response)) {
+      continue;
+    }
+    let nPulses: number | undefined;
+    if (idxN >= 0 && cols[idxN]) {
+      const rawN = cols[idxN].toLowerCase();
+      if (rawN !== "inf" && rawN !== "infinity" && rawN !== "steady") {
+        const parsedN = Number(cols[idxN]);
+        if (Number.isFinite(parsedN) && parsedN >= 1) {
+          nPulses = Math.round(parsedN);
+        }
+      }
+    }
+    pts.push({
+      freq_khz,
+      response,
+      ...(nPulses !== undefined ? { nPulses } : {}),
+      group: idxGroup >= 0 && cols[idxGroup] ? cols[idxGroup] : "default",
+      observable
+    });
+  }
+
+  if (pts.length < 3) {
+    throw new Error("Frequency-sweep CSV requires at least 3 valid numeric rows");
+  }
+  return pts;
+}
+
+/**
+ * Fits Hoath (2015) analytical frequency-response parameters (f_H, Q, y0[, alpha])
+ * via 2D coarse grid search + Top-3 multi-basin coordinate refinement with exact closed-form OLS.
+ * Assumes drive pulse width is approximately matched to OPW = 1 / (2 * f_H) (zero phase offset).
+ */
+export function calibrateFrequencyResponse(
+  points: FrequencySweepPoint[],
+  options?: FrequencyCalibrationOptions
+): FrequencyCalibrationResult {
+  if (!Array.isArray(points) || points.length < 3) {
+    throw new Error("calibrateFrequencyResponse requires at least 3 valid frequency-sweep points");
+  }
+  for (const p of points) {
+    if (!Number.isFinite(p.freq_khz) || p.freq_khz <= 0 || !Number.isFinite(p.response)) {
+      throw new RangeError("All FrequencySweepPoint entries must have finite freq_khz > 0 and finite response");
+    }
+  }
+
+  const mode = options?.mode ?? "strict";
+  const dampedFrequency = options?.dampedFrequency ?? true;
+  const defaultN = options?.nPulses;
+  const fHMin = Math.max(5, options?.fHBounds_khz?.[0] ?? 40);
+  const fHMax = Math.max(fHMin + 5, options?.fHBounds_khz?.[1] ?? 350);
+  const qMin = Math.max(dampedFrequency ? 0.6 : 0.2, options?.qBounds?.[0] ?? 1.5);
+  const qMax = Math.max(qMin + 0.2, options?.qBounds?.[1] ?? 16.0);
+  const onProgress = options?.onProgress;
+
+  const n = points.length;
+  let yMean = 0;
+  let maxFreq = 0;
+  for (let i = 0; i < n; i++) {
+    yMean += points[i].response;
+    if (points[i].freq_khz > maxFreq) maxFreq = points[i].freq_khz;
+  }
+  yMean /= n;
+  let ssTot = 0;
+  for (let i = 0; i < n; i++) {
+    const dy = points[i].response - yMean;
+    ssTot += dy * dy;
+  }
+  const baselineRmse = Math.sqrt(ssTot / n);
+
+  const rBuf = new Float64Array(n);
+
+  const evalCandidate = (
+    fH: number,
+    Q: number
+  ): { rmse: number; y0: number; alpha: number; preds: number[]; rVals: number[] } => {
+    for (let i = 0; i < n; i++) {
+      const nPulse = points[i].nPulses ?? defaultN;
+      rBuf[i] =
+        nPulse !== undefined && Number.isFinite(nPulse)
+          ? evaluateHoathBurstR(points[i].freq_khz, nPulse, fH, Q, dampedFrequency)
+          : evaluateHoathSteadyStateR(points[i].freq_khz, fH, Q, dampedFrequency);
+    }
+
+    let y0 = yMean;
+    let alpha = 1.0;
+
+    if (mode === "strict") {
+      // Closed-form OLS: minimize sum((y_i - y0 * R_i)^2)
+      let num = 0;
+      let den = 0;
+      for (let i = 0; i < n; i++) {
+        num += rBuf[i] * points[i].response;
+        den += rBuf[i] * rBuf[i];
+      }
+      y0 = den > 1e-12 ? Math.max(1e-6, num / den) : Math.max(1e-6, yMean);
+      alpha = 1.0;
+    } else {
+      // Coupled model: y_hat = y0 + c * (R - 1), where c = y0 * alpha -> exact 2-var OLS
+      let sx = 0;
+      let sy = 0;
+      for (let i = 0; i < n; i++) {
+        sx += rBuf[i] - 1;
+        sy += points[i].response;
+      }
+      const mx = sx / n;
+      const my = sy / n;
+      let sxx = 0;
+      let sxy = 0;
+      for (let i = 0; i < n; i++) {
+        const dx = rBuf[i] - 1 - mx;
+        sxx += dx * dx;
+        sxy += dx * (points[i].response - my);
+      }
+      const cSlope = sxx > 1e-12 ? sxy / sxx : 0;
+      y0 = Math.max(1e-6, my - cSlope * mx);
+      alpha = Math.min(3.0, Math.max(0.05, cSlope / y0));
+    }
+
+    let sqErr = 0;
+    const preds = new Array<number>(n);
+    const rVals = new Array<number>(n);
+    for (let i = 0; i < n; i++) {
+      const rVal = rBuf[i];
+      rVals[i] = rVal;
+      const pred = mode === "strict" ? y0 * rVal : y0 * (1 + alpha * (rVal - 1));
+      preds[i] = pred;
+      const err = pred - points[i].response;
+      sqErr += err * err;
+    }
+    return { rmse: Math.sqrt(sqErr / n), y0, alpha, preds, rVals };
+  };
+
+  // 1) Coarse 2D grid over (f_H, Q)
+  const fHStep = Math.max(1.0, Math.min(5.0, (fHMax - fHMin) / 40));
+  const fHGrid: number[] = [];
+  for (let f = fHMin; f <= fHMax + 1e-9; f += fHStep) {
+    fHGrid.push(Math.min(fHMax, f));
+  }
+  const nQ = 30;
+  const logQMin = Math.log(qMin);
+  const logQMax = Math.log(qMax);
+  const qGrid: number[] = [];
+  for (let j = 0; j < nQ; j++) {
+    qGrid.push(Math.exp(logQMin + ((logQMax - logQMin) * j) / (nQ - 1)));
+  }
+
+  const coarseCandidates: Array<{ fH: number; Q: number; rmse: number }> = [];
+  const totalCoarse = fHGrid.length * qGrid.length;
+  let stepCount = 0;
+
+  for (const fH of fHGrid) {
+    let bestQForF = qGrid[0];
+    let bestRmseForF = Infinity;
+    for (const Q of qGrid) {
+      const res = evalCandidate(fH, Q);
+      if (res.rmse < bestRmseForF) {
+        bestRmseForF = res.rmse;
+        bestQForF = Q;
+      }
+      stepCount++;
+      if (onProgress && stepCount % 100 === 0) {
+        onProgress(Math.round((stepCount / totalCoarse) * 65));
+      }
+    }
+    coarseCandidates.push({ fH, Q: bestQForF, rmse: bestRmseForF });
+  }
+
+  // Select top-3 well-separated basins in f_H (prevents sub-harmonic alias lock-in)
+  coarseCandidates.sort((a, b) => a.rmse - b.rmse);
+  const minBasinSepKhz = Math.max(10, (fHMax - fHMin) * 0.05);
+  const seeds: Array<{ fH: number; Q: number; rmse: number }> = [];
+  for (const cand of coarseCandidates) {
+    if (seeds.every((s) => Math.abs(s.fH - cand.fH) >= minBasinSepKhz)) {
+      seeds.push(cand);
+      if (seeds.length >= 3) break;
+    }
+  }
+  if (seeds.length === 0) {
+    seeds.push({ fH: (fHMin + fHMax) / 2, Q: Math.sqrt(qMin * qMax), rmse: Infinity });
+  }
+
+  // 2) Multi-basin 2D local refinement (6 shrinking rounds)
+  let globalBestFH = seeds[0].fH;
+  let globalBestQ = seeds[0].Q;
+  let globalBestEval = evalCandidate(globalBestFH, globalBestQ);
+
+  for (let bIdx = 0; bIdx < seeds.length; bIdx++) {
+    let curFH = seeds[bIdx].fH;
+    let curQ = seeds[bIdx].Q;
+    let curEval = evalCandidate(curFH, curQ);
+    let df = Math.max(1.0, fHStep);
+    let dq = Math.max(0.25, curQ * 0.2);
+
+    for (let round = 0; round < 6; round++) {
+      let improved = true;
+      let iter = 0;
+      while (improved && iter < 4) {
+        improved = false;
+        iter++;
+        for (const sf of [-1, 0, 1]) {
+          for (const sq of [-1, 0, 1]) {
+            if (sf === 0 && sq === 0) continue;
+            const nf = Math.min(fHMax, Math.max(fHMin, curFH + sf * df));
+            const nq = Math.min(qMax, Math.max(qMin, curQ + sq * dq));
+            const ev = evalCandidate(nf, nq);
+            if (ev.rmse < curEval.rmse - 1e-12) {
+              curFH = nf;
+              curQ = nq;
+              curEval = ev;
+              improved = true;
+            }
+          }
+        }
+      }
+      df *= 0.45;
+      dq *= 0.45;
+    }
+
+    if (curEval.rmse < globalBestEval.rmse) {
+      globalBestFH = curFH;
+      globalBestQ = curQ;
+      globalBestEval = curEval;
+    }
+    onProgress?.(70 + Math.round(((bIdx + 1) / seeds.length) * 28));
+  }
+
+  const f_h_khz = Number(globalBestFH.toFixed(3));
+  const q_factor = Number(globalBestQ.toFixed(3));
+  const finalEval = evalCandidate(f_h_khz, q_factor);
+  const opw_us = Number((500 / f_h_khz).toFixed(4));
+  const bandwidth_khz = Number((f_h_khz / q_factor).toFixed(3));
+  const zeta_equiv = Number((1 / (2 * q_factor)).toFixed(5));
+
+  const ssRes = finalEval.rmse * finalEval.rmse * n;
+  const rSquared = ssTot > 1e-12 ? Math.max(-10, 1 - ssRes / ssTot) : 1.0;
+  const improvementFactor =
+    finalEval.rmse > 1e-12 ? baselineRmse / finalEval.rmse : 1.0;
+
+  const warnings: string[] = [];
+  if (maxFreq < f_h_khz / 4) {
+    warnings.push(
+      `Identifiability warning: max sweep frequency (${maxFreq.toFixed(1)} kHz) is below f_H/4 (${(f_h_khz / 4).toFixed(1)} kHz); sub-harmonic ripples may be too weak to uniquely resolve f_H and Q.`
+    );
+  }
+  if (f_h_khz <= fHMin + 0.5 || f_h_khz >= fHMax - 0.5) {
+    warnings.push(
+      `Fitted f_H (${f_h_khz} kHz) hit search boundary [${fHMin}, ${fHMax}] kHz; widen fHBounds_khz if unexpected.`
+    );
+  }
+  if (q_factor <= qMin + 0.05 || q_factor >= qMax - 0.05) {
+    warnings.push(
+      `Fitted Q (${q_factor}) hit search boundary [${qMin}, ${qMax}]; widen qBounds if unexpected.`
+    );
+  }
+
+  const fitPoints: FrequencyCalibrationPointFit[] = points.map((pt, i) => ({
+    point: pt,
+    predicted: finalEval.preds[i],
+    rFactor: finalEval.rVals[i],
+    residual: finalEval.preds[i] - pt.response
+  }));
+
+  const params: HoathFrequencyParams = {
+    f_h_khz,
+    q_factor,
+    y0: Number(finalEval.y0.toFixed(5)),
+    ...(mode === "coupled" ? { alpha: Number(finalEval.alpha.toFixed(4)) } : {}),
+    opw_us,
+    bandwidth_khz,
+    zeta_equiv,
+    mode,
+    dampedFrequency
+  };
+
+  onProgress?.(100);
+
+  return {
+    params,
+    rmse: finalEval.rmse,
+    baselineRmse,
+    rSquared,
+    improvementFactor,
+    points: fitPoints,
+    warnings,
+    provenance: {
+      level: "literature",
+      source: "Hoath, Proc. IS&T NIP31 / Digital Fabrication 2015, pp. 8–12 (analytical Helmholtz R(f)/R(N,f) fit)",
+      date: "2026-12-29",
+      applicability:
+        "Assumes drive pulse width ≈ OPW = 1/(2*f_H) (zero phase offset φ=0) and linear single-mode Helmholtz cavity damping (Q > 0.5)"
+    }
   };
 }

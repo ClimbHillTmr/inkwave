@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.4.0] - 2026-12-29
+### Added
+- **Parameter Provenance Taxonomy & DRC Provenance Gate**: Added explicit `ParameterProvenance` metadata (`official_spec`, `literature`, `measured`, `textbook`, `assumption`) on all built-in head profiles and default analytical models, surfaced provenance badges across the Web workbench, and added `provenance-missing` / `provenance-assumption` DRC rules with CLI `--allow-assumption-provenance` downgrade support.
+- **Momentum-Flux Drop Velocity & Sub-Drop Spread**: Extended both `simulateBogyTalke1D()` and `simulateHelmholtzLEM()` to report `drop_vel_m_s`, `subdrop_velocities_m_s`, and `subdrop_vel_spread_m_s`.
+- **Literature Physics Advisors & Calibration**:
+  - **Voit (2011) Phase-Neighbor Crosstalk** (`physics/crosstalk.ts`): Linear superposition advisor highlighting dominant same-phase neighbor coupling and DRC dose-deviation checks (`--neighbor-firing`).
+  - **Ravasio (2016) + Hoath (2018) Meniscus Recovery & First-Drop Latency** (`physics/meniscusLatency.ts`): Recovery-curve advisor with uncertainty-scaled prediction bands, `>1000 ms` evaporative out-of-domain guard, and new CLI `latency` subcommand.
+  - **Hoath (2015) Frequency-Response Helmholtz Calibration** (`physics/calibrate.ts`): Closed-form steady-state `R(f)` and finite-burst `R(N, f)` fitting (`calibrate --mode freq`), with explicit non-misattribution guard for XJ1001 literature values.
+  - **Reinhold (2010) Dual Volume–Velocity Sweep** (`physics/sweep.ts`): 1D/2D sweep classification (`both-pass`, `vol-pass-vel-fail`, `vol-fail-vel-pass`, `both-fail`, `no-jet`) catching velocity/spread divergence.
+- **`InkWavePluginPack` v2 Runtime Overrides**: Added `headProfileOverrides`, `crosstalkOverrides`, `meniscusLatencyOverrides`, `frequencyResponsePriors`, `fluidicsOverrides`, dataset `kind` (`"time-domain"` / `"frequency-response"`), repeatable CLI `--plugin-pack <path.json>`, deterministic rollback on unregister, and recursive prototype-pollution guards.
+
+### Changed
+- **GS6-Scale Shared-Wall Baseline Consolidation**: Retired `generic-shared-wall-fine` from built-in defaults (silently aliased to `generic-shear-sharedwall` for backwards compatibility), anchored `generic-shared-wall-mid` to the public GS6 (`~6 pL`) scale (`nozzleDiameter_um: 27.8` assumption derived from Jackson & Condie 2019), and updated synthetic presets (#7 `shared-wall-crosscut`, #10 `shared-wall-meniscus-agitation`), fluidics demo fluid (`2.0 cP, 30 mN/m`), CLI/test DPI examples (`1200`/`1440 DPI`), and docs to generic textbook baselines.
+
+### Security & Clean-Room
+- Expanded `packages/core/tests/cleanroom.test.ts` with isomorphic zero-DOM / zero-`node:` import checks on `packages/core/src/`, provenance honesty checks (zero `official_spec`/`measured` claims in built-in defaults), XJ1001 non-misattribution guard, and blocked `*plugin_pack*.json` detection.
+
 ## [0.3.0] - 2026-12-25
 ### Added
 - **Multi-Drop Outflow Accumulation & Sub-Drop Breakdown**: Fixed both `simulateBogyTalke1D()` and `simulateHelmholtzLEM()` so grayscale waveforms accumulate volume across **all** positive ejection lobes (`subdrop_volumes_pl`, `subdrop_count`) instead of halting after the first lobe.
@@ -12,7 +29,7 @@
 - **Zero-Fork Plugin Pack Architecture (`InkWavePluginPack`)**:
   - Added `registerPluginPack()`, `unregisterPluginPack()`, `listPluginPacks()`, and `validatePluginPack()` to `@inkwave/core`.
   - Added clean-room Vite middleware (`INKWAVE_PLUGIN_PACK_FILE` -> `/__inkwave_plugin_pack.json`) and browser startup loader (`window.__INKWAVE_PLUGIN_PACKS__`, `VITE_PLUGIN_PACK_ENDPOINT`, `?pluginPack=<relative-or-localhost-url>`, plus offline JSON file import) with active pack notice banner.
-- **Synthetic Shared-Wall Profiles & Presets**: Added `generic-shared-wall-fine` (~1 pL class) and `generic-shared-wall-mid` (~6 pL class) profiles plus 4 new synthetic presets (#7 Fine-Drop Cross-Cut, #8 Mid-Drop RJH Grayscale, #9 Mid-Drop LHJ Comparison, #10 Non-Jetting Meniscus Agitation).
+- **Synthetic Shared-Wall Profiles & Presets**: Added `generic-shared-wall-fine` (later retired & aliased to `generic-shear-sharedwall`) and `generic-shared-wall-mid` (~6 pL class) profiles plus 4 new synthetic presets (#7 Fine-Drop Cross-Cut, #8 Mid-Drop RJH Grayscale, #9 Mid-Drop LHJ Comparison, #10 Non-Jetting Meniscus Agitation).
 - **CLI v0.3.0 & Test Suite**: Added `info`, `sweep`, and `calibrate` subcommands plus `--compare`, `--grayscale`, `--scope`, `--dpi`, `--fail-on-warn`, and automated Vitest suites for `@inkwave/cli`, `@inkwave/web` plugin security, and repository-wide clean-room token & zero-DOM guardrails (`cleanroom.test.ts`, `.github/workflows/ci.yml`, `AGENTS.md`).
 - **2026-12-24 Single-Screen Workbench & Subtractive Visual Polish**: Achieved 100dvh single-screen desktop instrument shell, DemoLab subtractive SVG skins, 3-size typography discipline, full 6-parameter physics tuning sliders, and unclipped post-pulse acoustic tail rendering.
 

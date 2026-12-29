@@ -4,7 +4,7 @@
 
 **简体中文** · [English](./README.en.md)
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.3.0-205b6d.svg)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.4.0-205b6d.svg)](CHANGELOG.md)
 [![在线演示](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![开源协议: MIT](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-3c565f.svg)](LICENSE)
 [![内核](https://img.shields.io/badge/%E6%A0%B8%E5%BF%83%E5%BA%93-%E9%9B%B6DOM%20TypeScript-506872.svg)](packages/core)
@@ -99,17 +99,17 @@
 | 模块 | 能力详解 |
 | :--- | :--- |
 | **双压电波形范式** | 统一物理时间轴（`µs`/`ns`）下支持**连续分段梯形波**（`pwl`，`dur_us`/`slew_v_per_us` 互算 + `GL0` Tickle 至 `GLk` 多灰阶子滴序列与叠图）与**共享壁三轨差分波**（`shared-wall`，`b1/b2/b0` 开关合成 $\pm V/0$、支持 **RJH 右对齐 / LHJ 左对齐**多灰阶），同轴对齐触发与频闪信号。 |
-| **双 `float64` 物理引擎 + 无量纲流体顾问** | ① **Bogy & Talke (1984) 1D 声学反射**与 **Helmholtz LEM (RLC RK4)**：支持**多灰阶多子滴出流累积**（`subdrop_volumes_pl`）、非剪裁尾段余震渲染及共享壁**离道（`vOff`）误喷仿真**；<br>② **无量纲流体力学顾问**：由 $(\eta,\sigma,\rho,D,L,c,v)$ 实时计算 $\mathrm{Oh}$、$Z=1/\mathrm{Oh}$、$\mathrm{We}$、拉普拉斯 $P_{\text{cap}}=4\sigma/D$、声学 $T_a=L/c$ 与卫星滴/负压窗口预警。 |
-| **Web Worker 科研分析** | 后台 **1D/2D 参数扫描热图**（支持墨滴体积 `pL` 与残余震荡 `RMS` 切换、防错序请求锁）；**4 参数多拓扑本地 CSV 拟合**（含 $\tau_n$ 联合拟合、宽域 $T_a\in[1.2,6.0]\,\mu\text{s}$、`waveform_id` 联合标定，一键回填工作台）。 |
-| **双向交互编辑与零分叉插件包** | CodeMirror 6 JSON5（保留注释的局域数值回填）、全 6 项物理参数滑块与比特矩阵、画布直接拖拽拐点与 `ErrorBoundary` 防白屏保护；支持通过 **`InkWavePluginPack`**（本地 JSON 上传或 `INKWAVE_PLUGIN_PACK_FILE` 本地路由）零分叉挂载外部喷头档案、预设与标定数据集。 |
-| **11 项 DRC 规则检查** | 电压上下限、压摆率上限（含瞬时 `step` 检出）、最小分段时长、基线归零、共享壁零并发跳变与等长校验、**离道非喷射安全门限（`off-channel-jetting-risk`）**、槽位感知最高频率 $f_{\max}$ 与目标 DPI 最高线速（`mm/s`）、容性功耗与残余声压评级。 |
+| **双 `float64` 物理引擎 + 文献顾问** | ① **Bogy & Talke (1984) 1D 声学反射**与 **Helmholtz LEM (RLC RK4)**：支持**多灰阶多子滴出流累积**（`subdrop_volumes_pl`）、动量通量滴速、非剪裁尾段余震与共享壁**离道（`vOff`）误喷仿真**；<br>② **无量纲流体顾问**（`Oh`, `Z`, `We`, `P_cap`, `T_a`，默认负压窗口明确标注为无引用经验启发式）；<br>③ **公开文献解析顾问**：Voit (2011) 相位邻居串扰叠加、Ravasio (2016) + Hoath (2018) 弯月面恢复/首滴延迟（含 `>1000 ms` 蒸发超域警示）、Hoath (2015) `R(f)/R(N,f)` 频响拟合（见 [docs/DESIGN.md](docs/DESIGN.md)）。 |
+| **Web Worker 科研分析** | 后台 **1D/2D 双目标扫参热图**（体积 `pL` / 滴速 `m/s` / 残余震荡 `RMS`，标记 Reinhold 2010 `Vol✓/Vel✗` 陷阱）；**4 参数多拓扑本地 CSV 拟合**与 **Hoath (2015) 频响 `f_H / Q` 拟合**（全部本地执行，零上传）。 |
+| **双向交互编辑与 v2 零分叉插件包** | CodeMirror 6 JSON5（保留注释的局域数值回填）、参数来源分级徽章（`official_spec` / `literature` / `measured` / `textbook` / `assumption`）、画布直接拖拽与 `ErrorBoundary`；通过 **`InkWavePluginPack` v2**（档案覆盖、串扰/延迟/频响先验/流体窗口覆盖及 `kind` 分类数据集）零分叉注入实测参数。 |
+| **DRC 规则与来源门禁** | 电压上下限、压摆率上限、最小分段时长、基线归零、共享壁零并发跳变、**离道非喷射安全门限（默认 `0.85` 占位启发式）**、**同相邻居串扰剂量预警**、**假设来源告警（`--allow-assumption-provenance` 可降级）**、槽位感知 $f_{\max}$ 与最高线速（`mm/s`）。 |
 | **全开放格式互通** | 无水印 **SVG**（`nature-light` 色盲友好 / `dark-slides` / `mono-print`）、**300/600 DPI PNG**、**真矢量 PDF**、**SPICE `PWL(...)` 导入导出**、**通用 `(t_ns, V_mV)` CSV 导入导出**、**AWG 归一化 `[-1, 1]` CSV**、**示波器 CSV 容错解析与互相关自动对齐**、**URL Hash 免后端分享**与 **Python/Matplotlib 复现脚本**。 |
 
 ---
 
 ## 适用场景与压电喷头 / 仪器概念映射
 
-* **主要应用场景**：纳米压印（Nanoimprint Lithography / NIL）微滴体积调控、印刷电子与 OLED/QLED 显示图案化、生物打印与微流控、陶瓷/金属 3D 粘结剂喷射（Binder Jetting）、高校声学与喷墨原理课程教学、以及论文级矢量插图生成。
+* **主要应用场景**：印刷电子与 OLED/QLED 显示图案化、功能涂层与图形化喷印、生物打印与微流控、陶瓷/金属 3D 粘结剂喷射（Binder Jetting）、高校声学与喷墨原理课程教学、以及论文级矢量插图生成。
 
 > **指示性合理使用声明（Nominative Fair Use Only）**
 > InkWave 仅实现**公开教科书与学术文献中的通用物理与驱动范式**，**绝不**包含任何厂商的私有二进制编码、固件或保密参数，也**不**代表二进制兼容或官方背书。
@@ -131,10 +131,13 @@ npm run dev         # 启动本地 Web 工作台
 
 # 零 DOM 命令行工具（适合接入 LaTeX / Markdown 论文与批量参数研究 CI）
 node packages/cli/dist/cli.js render wave.json5 -o fig1.svg --skin nature-light --lang en --compare base.json5
-node packages/cli/dist/cli.js info wave.json5 --dpi 2520
-node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn
-node packages/cli/dist/cli.js sweep wave.json5 --format csv -o sweep.csv
+node packages/cli/dist/cli.js info wave.json5 --dpi 1200 --idle-ms 20
+node packages/cli/dist/cli.js lint wave.json5 --fail-on-warn --allow-assumption-provenance --neighbor-firing both-phase
+node packages/cli/dist/cli.js latency --idle-ms 50 --amp-v 24 --profile generic-shared-wall-mid
+node packages/cli/dist/cli.js sweep wave.json5 --vol-min 5 --vol-max 7 --vel-min 5 --vel-max 8 --format csv -o sweep.csv
 node packages/cli/dist/cli.js calibrate wave.json5 --data cal.csv -o fit.json
+node packages/cli/dist/cli.js calibrate --mode freq --n-pulses 10 -o freq_fit.json
+node packages/cli/dist/cli.js --plugin-pack /abs/path/local-pack.json lint wave.json5
 node packages/cli/dist/cli.js export wave.json5 --format py -o reproduce.py
 ```
 
@@ -190,7 +193,7 @@ const fluidics = computeFluidicsWindow({
 @software{inkwave2026,
   title  = {InkWave: A Clean-Room Open-Source Piezo Inkjet Waveform Workbench},
   year   = {2026},
-  version = {0.3.0},
+  version = {0.4.0},
   url    = {https://github.com/ClimbHillTmr/inkwave}
 }
 ```

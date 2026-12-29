@@ -4,10 +4,12 @@ import {
   SYNTHETIC_CALIBRATION_CSV,
   calibratePhysicsModel,
   compileWaveform,
+  evaluateGrayscaleVelocityConsistency,
   getPresetDocument,
   parseCalibrationCsv,
   parseInkWaveJson5,
   runParameterSweep1D,
+  runParameterSweep2D,
   runPhysicsSimulation,
   simulateBogyTalke1D,
   simulateHelmholtzLEM,
@@ -204,6 +206,75 @@ describe("physics engines", () => {
         });
         expect(Math.abs(fit.predicted_pl - sim.drop_vol_pl)).toBeLessThan(1e-9);
       }
+    }
+  });
+
+  it("computes momentum-flux droplet velocity in both engines and flags vol-pass-vel-fail in 2D sweep (Reinhold 2010)", () => {
+    const uniDoc = getPresetDocument("unipolar-resonance")!;
+    const gsDoc = getPresetDocument("grayscale-multidrop")!;
+
+    for (const engine of ["bogy-talke-1d", "lem-helmholtz"] as const) {
+      const cfg =
+        engine === "bogy-talke-1d"
+          ? uniDoc.physics
+          : {
+              engine,
+              lem: {
+                f_res_khz: 180,
+                zeta: 0.18,
+                gain: 1.6,
+                p_cap_v: 15,
+                tau_n_us: 0.45,
+                volume_scale_pl_per_v_us: 0.18,
+                nozzle_diameter_um: 25,
+                velocity_efficiency: 0.85
+              }
+            };
+
+      const simJet = runPhysicsSimulation(compileWaveform(uniDoc), cfg);
+      expect(Number.isFinite(simJet.drop_vel_m_s)).toBe(true);
+      expect(simJet.drop_vel_m_s).toBeGreaterThan(0);
+      expect(simJet.subdrop_velocities_m_s.length).toBe(simJet.subdrop_count);
+
+      const simTickle = runPhysicsSimulation(
+        compileWaveform(gsDoc, { grayscaleLevel: "GL0" }),
+        cfg
+      );
+      expect(simTickle.drop_vol_pl).toBeCloseTo(0, 6);
+      expect(simTickle.drop_vel_m_s).toBe(0);
+    }
+
+    // Dual-output 2D sweep: pick a target volume that matches mid-range cells,
+    // with a tight velocity target offset enough to expose Reinhold (2010) vol-pass-vel-fail cells.
+    const baselineSim = runPhysicsSimulation(compileWaveform(uniDoc, { dt_us: 0.02 }), uniDoc.physics);
+    const sweep2d = runParameterSweep2D(uniDoc, uniDoc.physics, 1.2, 3.4, 7, 0.85, 1.25, 7, {
+      target: {
+        targetVol_pl: baselineSim.drop_vol_pl,
+        volTolPct: 25,
+        targetVel_m_s: baselineSim.drop_vel_m_s + 2.5,
+        velTol_m_s: 0.4
+      }
+    });
+
+    expect(sweep2d.dropVelGrid.length).toBe(7);
+    expect(sweep2d.maxVel_m_s).toBeGreaterThan(sweep2d.minVel_m_s);
+    expect(sweep2d.classificationGrid).toBeDefined();
+    expect(sweep2d.summary).toBeDefined();
+    expect(sweep2d.summary!.volPassVelFailCount).toBeGreaterThan(0);
+    expect(sweep2d.summary!.falsePassRateAmongVolPass).toBeGreaterThan(0);
+  });
+
+  it("evaluates multi-level grayscale velocity consistency per Reinhold (2010)", () => {
+    const gsDoc = getPresetDocument("grayscale-multidrop")!;
+    const res = evaluateGrayscaleVelocityConsistency(gsDoc, gsDoc.physics, 1.5);
+    expect(res.levels.length).toBeGreaterThanOrEqual(3);
+    expect(res.globalMaxVel_m_s).toBeGreaterThan(0);
+
+    // Enforcing an arbitrarily tiny spread threshold triggers the Reinhold consistency warning
+    const strictRes = evaluateGrayscaleVelocityConsistency(gsDoc, gsDoc.physics, 0.01);
+    if (strictRes.globalVelSpread_m_s > 0.01) {
+      expect(strictRes.passesVelocityConsistency).toBe(false);
+      expect(strictRes.warnings.length).toBeGreaterThan(0);
     }
   });
 });

@@ -1,17 +1,26 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   DEFAULT_HEAD_PROFILES,
+  PROVENANCE_LEVEL_META,
   encodeBitTrackString,
+  evaluateCrosstalkSuperposition,
   parseBitTrack,
+  resolveCrosstalkModelFromOverride,
   type BogyTalkeParams,
+  type CrosstalkNeighborActivity,
+  type CrosstalkOverridePlugin,
   type HeadProfile,
+  type HeadProfileParamKey,
   type InkWaveDocument,
   type InkWavePluginPack,
   type LemParams,
+  type ParameterProvenance,
   type PhaseLabel,
   type PhysicsEngineId,
+  type ProvenanceLevel,
   type PwlSegment,
-  type SharedWallAlignment
+  type SharedWallAlignment,
+  type SimulationResult
 } from "@inkwave/core";
 import { DICT, type Lang } from "../i18n/dict.js";
 import { parseAndValidatePluginPackText } from "../pluginLoader.js";
@@ -24,7 +33,125 @@ interface Props {
   onImportPluginPack?: (pack: InkWavePluginPack) => void;
   grayscaleLevel?: string;
   onChangeGrayscaleLevel: (lvl: string) => void;
+  crosstalkOverride?: CrosstalkOverridePlugin;
+  sim?: SimulationResult;
+  maxScanSpeed_mm_s?: number;
   lang: Lang;
+}
+
+type CrosstalkPresetMode = "none" | "single-phase" | "both-phase" | "adjacent";
+
+function provenanceColor(level: ProvenanceLevel | "missing"): { color: string; bg: string } {
+  switch (level) {
+    case "official_spec":
+    case "measured":
+      return { color: "var(--sage)", bg: "var(--sage-soft)" };
+    case "literature":
+      return { color: "var(--accent)", bg: "var(--accent-soft)" };
+    case "textbook":
+      return { color: "var(--ink-secondary)", bg: "var(--surface-subtle)" };
+    case "assumption":
+      return { color: "var(--warn)", bg: "var(--warn-soft)" };
+    default:
+      return { color: "var(--danger)", bg: "var(--danger-soft)" };
+  }
+}
+
+function provenanceShortLabel(level: ProvenanceLevel | "missing", lang: Lang): string {
+  const t = DICT[lang];
+  if (level === "missing") return lang === "zh" ? "缺来源" : "Unset";
+  switch (level) {
+    case "official_spec":
+      return t.provOfficial;
+    case "literature":
+      return t.provLiterature;
+    case "measured":
+      return t.provMeasured;
+    case "textbook":
+      return t.provTextbook;
+    case "assumption":
+      return t.provAssumption;
+  }
+}
+
+function ProvenanceBadge({
+  prov,
+  modified,
+  lang
+}: {
+  prov?: ParameterProvenance;
+  modified?: boolean;
+  lang: Lang;
+}) {
+  const t = DICT[lang];
+  const level: ProvenanceLevel | "missing" = prov?.level ?? "missing";
+  const palette = provenanceColor(level);
+  const meta = prov ? PROVENANCE_LEVEL_META[prov.level] : undefined;
+  const label = provenanceShortLabel(level, lang);
+  const tooltipParts = [
+    meta ? (lang === "zh" ? meta.labelZh : meta.labelEn) : label,
+    prov?.source,
+    prov?.date ? `(${prov.date})` : undefined,
+    prov?.notes,
+    modified ? t.provModified : undefined
+  ].filter(Boolean);
+
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span
+        className="text-[10px] leading-tight px-1.5 py-0.5 rounded font-medium border border-transparent"
+        style={{ color: palette.color, background: palette.bg }}
+        title={tooltipParts.join(" · ")}
+      >
+        {label}
+      </span>
+      {modified && (
+        <span
+          className="text-[10px] leading-tight px-1 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] font-medium"
+          title={t.provModified}
+        >
+          {lang === "zh" ? "改" : "mod"}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function detectCrosstalkPreset(
+  neighbors: CrosstalkNeighborActivity[] | undefined,
+  phaseCount: number
+): CrosstalkPresetMode {
+  if (!neighbors || neighbors.length === 0) return "none";
+  const active = neighbors.filter((n) => n.activity > 0);
+  const hasNegP = active.some((n) => n.deltaNozzle === -phaseCount && (n.deltaCycle ?? 0) === 0);
+  const hasPosP = active.some((n) => n.deltaNozzle === phaseCount && (n.deltaCycle ?? 0) === 0);
+  if (hasNegP && hasPosP) return "both-phase";
+  if (hasNegP || hasPosP) return "single-phase";
+  const hasAdj = active.some((n) => Math.abs(n.deltaNozzle) === 1 && (n.deltaCycle ?? 0) === 0);
+  if (hasAdj) return "adjacent";
+  return "none";
+}
+
+function buildCrosstalkNeighbors(
+  mode: CrosstalkPresetMode,
+  phaseCount: number
+): CrosstalkNeighborActivity[] {
+  if (mode === "single-phase") {
+    return [{ deltaNozzle: phaseCount, deltaCycle: 0, activity: 1 }];
+  }
+  if (mode === "both-phase") {
+    return [
+      { deltaNozzle: -phaseCount, deltaCycle: 0, activity: 1 },
+      { deltaNozzle: phaseCount, deltaCycle: 0, activity: 1 }
+    ];
+  }
+  if (mode === "adjacent") {
+    return [
+      { deltaNozzle: -1, deltaCycle: 0, activity: 1 },
+      { deltaNozzle: 1, deltaCycle: 0, activity: 1 }
+    ];
+  }
+  return [];
 }
 
 const PHASES: PhaseLabel[] = [
@@ -46,6 +173,9 @@ export function ParamFormPane({
   onImportPluginPack,
   grayscaleLevel,
   onChangeGrayscaleLevel,
+  crosstalkOverride,
+  sim,
+  maxScanSpeed_mm_s,
   lang
 }: Props) {
   const t = DICT[lang];
@@ -55,6 +185,32 @@ export function ParamFormPane({
   const activeEngine: PhysicsEngineId = doc.physics?.engine ?? "bogy-talke-1d";
   const selectedProfile =
     profiles.find((p) => p.id === doc.headProfileId) ?? DEFAULT_HEAD_PROFILES[0];
+
+  const resolveParamProv = (key: HeadProfileParamKey): ParameterProvenance | undefined =>
+    selectedProfile.provenance?.[key] ?? selectedProfile.provenanceDefault;
+
+  const profileProvSummary = useMemo(() => {
+    const entries = Object.entries(selectedProfile.provenance ?? {}).filter(
+      (kv): kv is [string, ParameterProvenance] => kv[1] !== undefined
+    );
+    let assumption = 0;
+    let textbook = 0;
+    let verified = 0;
+    for (const [, p] of entries) {
+      if (p.level === "assumption") assumption++;
+      else if (p.level === "textbook") textbook++;
+      else verified++;
+    }
+    const dominantLevel: ProvenanceLevel | "missing" =
+      entries.length === 0
+        ? selectedProfile.provenanceDefault?.level ?? "missing"
+        : assumption > 0
+          ? "assumption"
+          : textbook > 0
+            ? "textbook"
+            : entries[0][1].level;
+    return { entries, assumption, textbook, verified, dominantLevel };
+  }, [selectedProfile]);
 
   const btParams: BogyTalkeParams = {
     t_a_us: doc.physics?.bogyTalke?.t_a_us ?? selectedProfile.defaultPhysics.bogyTalke?.t_a_us ?? 2.2,
@@ -82,6 +238,59 @@ export function ParamFormPane({
       doc.physics?.lem?.volume_scale_pl_per_v_us ??
       selectedProfile.defaultPhysics.lem?.volume_scale_pl_per_v_us ??
       0.18
+  };
+
+  const isBtMod = (k: keyof BogyTalkeParams) => {
+    const defVal = selectedProfile.defaultPhysics.bogyTalke?.[k];
+    const curVal = btParams[k];
+    return typeof defVal === "number" && typeof curVal === "number" && Math.abs(defVal - curVal) > 1e-6;
+  };
+
+  const isLemMod = (k: keyof LemParams) => {
+    const defVal = selectedProfile.defaultPhysics.lem?.[k];
+    const curVal = lemParams[k];
+    return typeof defVal === "number" && typeof curVal === "number" && Math.abs(defVal - curVal) > 1e-6;
+  };
+
+  const phaseCount = Math.max(
+    1,
+    doc.mode === "shared-wall"
+      ? doc.sharedWall?.phaseCount ?? selectedProfile.phaseCount
+      : selectedProfile.phaseCount
+  );
+  const crosstalkMode = detectCrosstalkPreset(doc.crosstalk?.neighbors, phaseCount);
+  const crosstalkModel = useMemo(
+    () => resolveCrosstalkModelFromOverride(crosstalkOverride, phaseCount),
+    [crosstalkOverride, phaseCount]
+  );
+  const crosstalkEval = useMemo(() => {
+    const neighbors = doc.crosstalk?.neighbors ?? [];
+    if (neighbors.length === 0) return null;
+    const baseVel = sim && sim.drop_vel_m_s > 0 ? sim.drop_vel_m_s : 6.0;
+    const baseVol =
+      sim && sim.drop_vol_pl > 0 ? sim.drop_vol_pl : selectedProfile.nominalDropClass_pl ?? 6.0;
+    return evaluateCrosstalkSuperposition({
+      baselineVelocity_m_s: baseVel,
+      baselineVolume_pl: baseVol,
+      neighbors,
+      standoff_mm: doc.crosstalk?.standoff_mm ?? 1.0,
+      scanSpeed_mm_s: doc.crosstalk?.scanSpeed_mm_s ?? maxScanSpeed_mm_s ?? 500,
+      model: crosstalkModel,
+      phaseCount
+    });
+  }, [doc.crosstalk, sim, selectedProfile.nominalDropClass_pl, maxScanSpeed_mm_s, crosstalkModel, phaseCount]);
+
+  const setCrosstalkPreset = (mode: CrosstalkPresetMode) => {
+    const next = structuredClone(doc);
+    if (mode === "none") {
+      delete next.crosstalk;
+    } else {
+      next.crosstalk = {
+        ...next.crosstalk,
+        neighbors: buildCrosstalkNeighbors(mode, phaseCount)
+      };
+    }
+    onUpdateDoc(next);
   };
 
   const updateBt = (patch: Partial<BogyTalkeParams>) => {
@@ -158,8 +367,14 @@ export function ParamFormPane({
         });
         return;
       }
+      // Do NOT inherit built-in provenance metadata onto imported custom profiles that omitted it
+      const {
+        provenance: _omitProv,
+        provenanceDefault: _omitProvDefault,
+        ...cleanBase
+      } = DEFAULT_HEAD_PROFILES[0];
       const complete: HeadProfile = {
-        ...DEFAULT_HEAD_PROFILES[0],
+        ...cleanBase,
         ...parsed,
         defaultPhysics: parsed.defaultPhysics ?? DEFAULT_HEAD_PROFILES[0].defaultPhysics
       };
@@ -246,6 +461,51 @@ export function ParamFormPane({
             </select>
           </div>
         </div>
+
+        {/* Profile Provenance Summary Pill + Expandable Details */}
+        <details className="rounded border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-1.5">
+          <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 select-none">
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--ink-secondary)]">
+              <span>{lang === "zh" ? "参数来源" : "Provenance"}</span>
+              <ProvenanceBadge
+                prov={
+                  profileProvSummary.dominantLevel !== "missing"
+                    ? {
+                        level: profileProvSummary.dominantLevel,
+                        source: selectedProfile.name,
+                        date: profileProvSummary.entries[0]?.[1].date ?? ""
+                      }
+                    : undefined
+                }
+                lang={lang}
+              />
+            </span>
+            <span className="text-[11px] text-[var(--muted)] tabular-nums">
+              {profileProvSummary.entries.length === 0
+                ? lang === "zh"
+                  ? "未标注来源元数据"
+                  : "No provenance metadata"
+                : lang === "zh"
+                  ? `已核验 ${profileProvSummary.verified} · 教科书 ${profileProvSummary.textbook} · 假设 ${profileProvSummary.assumption}`
+                  : `Verified ${profileProvSummary.verified} · Textbook ${profileProvSummary.textbook} · Assumption ${profileProvSummary.assumption}`}
+            </span>
+          </summary>
+          {profileProvSummary.entries.length > 0 && (
+            <div className="mt-2 pt-2 border-t border-[var(--line)] max-h-[120px] overflow-y-auto space-y-1 text-[11px]">
+              {profileProvSummary.entries.map(([key, p]) => (
+                <div key={key} className="flex items-start justify-between gap-2">
+                  <span className="font-mono-code text-[var(--ink-secondary)] shrink-0">
+                    {key.replace(/^defaultPhysics\./, "")}
+                  </span>
+                  <span className="text-[var(--muted)] truncate flex-1" title={`${p.source} (${p.date})${p.notes ? ` · ${p.notes}` : ""}`}>
+                    {p.source} · {p.date}
+                  </span>
+                  <ProvenanceBadge prov={p} lang={lang} />
+                </div>
+              ))}
+            </div>
+          )}
+        </details>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -532,7 +792,7 @@ export function ParamFormPane({
         </div>
       )}
 
-      {/* Section 3: Full 6-Parameter Physics Controls */}
+      {/* Section 3: Full 6-Parameter Physics Controls + Per-Parameter Provenance */}
       <div className="p-3.5 space-y-2.5 tabular-nums">
         <div className="font-semibold text-[var(--ink)]">
           {activeEngine === "bogy-talke-1d"
@@ -546,8 +806,15 @@ export function ParamFormPane({
         {activeEngine === "bogy-talke-1d" ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>T<sub>a</sub> (µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>T<sub>a</sub> (µs)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.t_a_us")}
+                    modified={isBtMod("t_a_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{btParams.t_a_us.toFixed(2)}</span>
               </div>
               <input
@@ -561,8 +828,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>r<sub>ref</sub></span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>r<sub>ref</sub></span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.r_ref")}
+                    modified={isBtMod("r_ref")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{btParams.r_ref.toFixed(2)}</span>
               </div>
               <input
@@ -576,8 +850,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>P<sub>cap</sub> (V-eq)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>P<sub>cap</sub> (V-eq)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.p_cap_v")}
+                    modified={isBtMod("p_cap_v")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{btParams.p_cap_v.toFixed(1)}</span>
               </div>
               <input
@@ -591,8 +872,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>τ<sub>n</sub> (µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>τ<sub>n</sub> (µs)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.tau_n_us")}
+                    modified={isBtMod("tau_n_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{btParams.tau_n_us.toFixed(2)}</span>
               </div>
               <input
@@ -606,8 +894,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>τ<sub>r</sub> (µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>τ<sub>r</sub> (µs)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.tau_r_us")}
+                    modified={isBtMod("tau_r_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{btParams.tau_r_us.toFixed(2)}</span>
               </div>
               <input
@@ -621,8 +916,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>k<sub>vol</sub> (pL/V·µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>k<sub>vol</sub></span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.bogyTalke.volume_scale_pl_per_v_us")}
+                    modified={isBtMod("volume_scale_pl_per_v_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">
                   {(btParams.volume_scale_pl_per_v_us ?? 0.18).toFixed(2)}
                 </span>
@@ -641,8 +943,15 @@ export function ParamFormPane({
         ) : (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>f<sub>res</sub> (kHz)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>f<sub>res</sub> (kHz)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.f_res_khz")}
+                    modified={isLemMod("f_res_khz")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{lemParams.f_res_khz}</span>
               </div>
               <input
@@ -656,8 +965,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>{lang === "zh" ? "阻尼比 ζ" : "Damping ζ"}</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>{lang === "zh" ? "阻尼 ζ" : "Damp ζ"}</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.zeta")}
+                    modified={isLemMod("zeta")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{lemParams.zeta.toFixed(2)}</span>
               </div>
               <input
@@ -671,8 +987,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>{lang === "zh" ? "耦合增益 g" : "Gain g"}</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>{lang === "zh" ? "增益 g" : "Gain g"}</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.gain")}
+                    modified={isLemMod("gain")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{lemParams.gain.toFixed(2)}</span>
               </div>
               <input
@@ -686,8 +1009,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>P<sub>cap</sub> (V-eq)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>P<sub>cap</sub> (V-eq)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.p_cap_v")}
+                    modified={isLemMod("p_cap_v")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{lemParams.p_cap_v.toFixed(1)}</span>
               </div>
               <input
@@ -701,8 +1031,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>τ<sub>n</sub> (µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>τ<sub>n</sub> (µs)</span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.tau_n_us")}
+                    modified={isLemMod("tau_n_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">{lemParams.tau_n_us.toFixed(2)}</span>
               </div>
               <input
@@ -716,8 +1053,15 @@ export function ParamFormPane({
               />
             </label>
             <label className="space-y-0.5">
-              <div className="flex justify-between text-[var(--muted)]">
-                <span>k<sub>vol</sub> (pL/V·µs)</span>
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span className="inline-flex items-center gap-1">
+                  <span>k<sub>vol</sub></span>
+                  <ProvenanceBadge
+                    prov={resolveParamProv("defaultPhysics.lem.volume_scale_pl_per_v_us")}
+                    modified={isLemMod("volume_scale_pl_per_v_us")}
+                    lang={lang}
+                  />
+                </span>
                 <span className="text-[var(--ink)] font-semibold">
                   {(lemParams.volume_scale_pl_per_v_us ?? 0.18).toFixed(2)}
                 </span>
@@ -734,6 +1078,79 @@ export function ParamFormPane({
             </label>
           </div>
         )}
+
+        {/* Collapsible Crosstalk (Phase-Neighbor · Voit 2011) Sub-block */}
+        <details
+          className="rounded border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-2 space-y-2"
+          open={crosstalkMode !== "none"}
+        >
+          <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 select-none">
+            <span className="font-semibold text-[var(--ink)]">{t.crosstalkTitle}</span>
+            <ProvenanceBadge prov={crosstalkModel.provenance} lang={lang} />
+          </summary>
+
+          <div className="pt-1.5 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="iw-segmented">
+                {(
+                  [
+                    { id: "none", label: t.crosstalkNone },
+                    { id: "single-phase", label: t.crosstalkSinglePhase },
+                    { id: "both-phase", label: t.crosstalkBothPhase },
+                    ...(phaseCount > 1 ? [{ id: "adjacent", label: t.crosstalkAdjacent }] : [])
+                  ] as Array<{ id: CrosstalkPresetMode; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    className="iw-seg-btn !py-0.5 !px-2"
+                    data-active={crosstalkMode === opt.id}
+                    onClick={() => setCrosstalkPreset(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <span className="text-[11px] text-[var(--muted)]">
+                {crosstalkOverride ? t.crosstalkPlugin : t.crosstalkPlaceholder}
+              </span>
+            </div>
+
+            {crosstalkEval ? (
+              <div className="grid grid-cols-3 gap-2 pt-1 border-t border-[var(--line)] text-[11px]">
+                <div>
+                  <div className="text-[var(--muted)]">{lang === "zh" ? "剂量偏差" : "Dose shift"}</div>
+                  <div className="font-semibold text-[var(--ink)]">
+                    {(crosstalkEval.deltaVolumeRatio * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--muted)]">{lang === "zh" ? "速度偏差" : "Vel shift"}</div>
+                  <div className="font-semibold text-[var(--ink)]">
+                    {(crosstalkEval.deltaVelocityRatio * 100).toFixed(1)}%
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[var(--muted)]">{lang === "zh" ? "落点误差" : "Landing Δs"}</div>
+                  <div className="font-semibold text-[var(--warn)]">
+                    {crosstalkEval.landingError_um >= 0 ? "+" : ""}
+                    {crosstalkEval.landingError_um.toFixed(1)} µm
+                  </div>
+                </div>
+                <div className="col-span-3 text-[var(--muted)]">
+                  {lang === "zh"
+                    ? `主导源: ${crosstalkEval.dominantSource} · Voit (2011) 线性叠加模型（标定后落点预测误差 <4%）。`
+                    : `Dominant: ${crosstalkEval.dominantSource} · Voit (2011) linear superposition (<4% landing error when calibrated).`}
+                </div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-[var(--muted)]">
+                {lang === "zh"
+                  ? `选择同相邻居（Δn=±${phaseCount}）评估并发喷射剂量偏差与落点漂移（Voit 2011）。`
+                  : `Select active same-phase neighbors (Δn=±${phaseCount}) to evaluate dose shift and landing error (Voit 2011).`}
+              </div>
+            )}
+          </div>
+        </details>
       </div>
     </div>
   );

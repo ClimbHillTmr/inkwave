@@ -1,12 +1,87 @@
+import {
+  createDefaultCrosstalkModel,
+  evaluateCrosstalkSuperposition,
+  evaluateWorstCaseSamePhaseCrosstalk
+} from "./physics/crosstalk.js";
+import {
+  DEFAULT_OFF_CHANNEL_WARN_RATIO,
+  DEFAULT_OFF_CHANNEL_WARN_RATIO_PROVENANCE
+} from "./profiles.js";
 import type {
   CompiledWaveform,
   DrcIssue,
   DrcOptions,
+  DrcProvenanceSummary,
   DrcReport,
   DrcRulePlugin,
   HeadProfile,
+  HeadProfileParamKey,
+  ProvenanceLevel,
   SimulationResult
 } from "./types.js";
+
+function collectActiveProvenanceKeys(
+  compiled: CompiledWaveform,
+  profile: HeadProfile,
+  simResult?: SimulationResult
+): HeadProfileParamKey[] {
+  const keys: HeadProfileParamKey[] = [
+    "vMin_v",
+    "vMax_v",
+    "maxSlew_v_per_us",
+    "minSegment_us",
+    "capacitance_nf",
+    "phaseCount"
+  ];
+  if (compiled.mode === "shared-wall") {
+    if (profile.maxTotalEdges !== undefined) keys.push("maxTotalEdges");
+    if (profile.minMarginSamples !== undefined) keys.push("minMarginSamples");
+    if (profile.forbidConcurrentActInact !== undefined) keys.push("forbidConcurrentActInact");
+    if (profile.offChannelWarnRatio !== undefined) keys.push("offChannelWarnRatio");
+  }
+  if (profile.nominalDropClass_pl !== undefined) keys.push("nominalDropClass_pl");
+  if (profile.nozzleDiameter_um !== undefined) keys.push("nozzleDiameter_um");
+  if (profile.defaultTargetDpi !== undefined) keys.push("defaultTargetDpi");
+
+  const activeEngine = simResult?.engine ?? profile.defaultPhysics.engine;
+  if (activeEngine === "lem-helmholtz" && profile.defaultPhysics.lem) {
+    keys.push(
+      "defaultPhysics.lem.f_res_khz",
+      "defaultPhysics.lem.zeta",
+      "defaultPhysics.lem.gain",
+      "defaultPhysics.lem.p_cap_v",
+      "defaultPhysics.lem.tau_n_us"
+    );
+    if (profile.defaultPhysics.lem.volume_scale_pl_per_v_us !== undefined) {
+      keys.push("defaultPhysics.lem.volume_scale_pl_per_v_us");
+    }
+    if (profile.defaultPhysics.lem.nozzle_diameter_um !== undefined) {
+      keys.push("defaultPhysics.lem.nozzle_diameter_um");
+    }
+    if (profile.defaultPhysics.lem.velocity_efficiency !== undefined) {
+      keys.push("defaultPhysics.lem.velocity_efficiency");
+    }
+  } else if (profile.defaultPhysics.bogyTalke) {
+    keys.push(
+      "defaultPhysics.bogyTalke.t_a_us",
+      "defaultPhysics.bogyTalke.r_ref",
+      "defaultPhysics.bogyTalke.p_cap_v",
+      "defaultPhysics.bogyTalke.tau_n_us",
+      "defaultPhysics.bogyTalke.tau_r_us"
+    );
+    if (profile.defaultPhysics.bogyTalke.volume_scale_pl_per_v_us !== undefined) {
+      keys.push("defaultPhysics.bogyTalke.volume_scale_pl_per_v_us");
+    }
+    if (profile.defaultPhysics.bogyTalke.nozzle_diameter_um !== undefined) {
+      keys.push("defaultPhysics.bogyTalke.nozzle_diameter_um");
+    }
+    if (profile.defaultPhysics.bogyTalke.velocity_efficiency !== undefined) {
+      keys.push("defaultPhysics.bogyTalke.velocity_efficiency");
+    }
+  }
+
+  return keys;
+}
 
 export function runDrc(
   compiled: CompiledWaveform,
@@ -152,6 +227,8 @@ export function runDrc(
   let residualGrade: "low" | "moderate" | "high" | "unknown" = "unknown";
   let offChannelPeak: number | null = null;
   let offChannelMargin: number | null = null;
+  let offChannelWarnRatioUsed: number | null = null;
+  let offChannelWarnRatioProvenanceLevel: ProvenanceLevel | null = null;
 
   if (simResult) {
     residualRms = simResult.residual_rms_v_eq;
@@ -178,7 +255,14 @@ export function runDrc(
       const off = simResult.offChannel;
       offChannelPeak = off.p_peak_v_eq;
       offChannelMargin = off.jetting_margin_v_eq;
-      const warnRatio = profile.offChannelWarnRatio ?? 0.85;
+      const warnRatio = profile.offChannelWarnRatio ?? DEFAULT_OFF_CHANNEL_WARN_RATIO;
+      const warnRatioProv =
+        profile.provenance?.offChannelWarnRatio ??
+        (profile.offChannelWarnRatio !== undefined ? profile.provenanceDefault : undefined) ??
+        DEFAULT_OFF_CHANNEL_WARN_RATIO_PROVENANCE;
+      offChannelWarnRatioUsed = warnRatio;
+      offChannelWarnRatioProvenanceLevel = warnRatioProv.level;
+
       if (off.p_peak_v_eq >= simResult.p_cap_v || off.drop_vol_pl > 0) {
         issues.push({
           id: "off-channel-jetting-risk",
@@ -187,7 +271,9 @@ export function runDrc(
           params: {
             pPeak: Number(off.p_peak_v_eq.toFixed(2)),
             pCap: Number(simResult.p_cap_v.toFixed(2)),
-            margin: Number(off.jetting_margin_v_eq.toFixed(2))
+            margin: Number(off.jetting_margin_v_eq.toFixed(2)),
+            warnRatio: Number(warnRatio.toFixed(2)),
+            warnRatioProvenanceLevel: warnRatioProv.level
           }
         });
       } else if (off.p_peak_v_eq >= warnRatio * simResult.p_cap_v) {
@@ -198,10 +284,149 @@ export function runDrc(
           params: {
             pPeak: Number(off.p_peak_v_eq.toFixed(2)),
             pCap: Number(simResult.p_cap_v.toFixed(2)),
-            margin: Number(off.jetting_margin_v_eq.toFixed(2))
+            margin: Number(off.jetting_margin_v_eq.toFixed(2)),
+            warnRatio: Number(warnRatio.toFixed(2)),
+            warnRatioProvenanceLevel: warnRatioProv.level
           }
         });
       }
+    }
+  }
+
+  // 7. Parameter provenance audit (Item 1)
+  let provenanceSummary: DrcProvenanceSummary | undefined;
+  if (options.checkProvenance !== false) {
+    const keysToCheck = collectActiveProvenanceKeys(compiled, profile, simResult);
+    let missingCount = 0;
+    let assumptionCount = 0;
+    let textbookCount = 0;
+    let verifiedCount = 0;
+    const missingKeys: string[] = [];
+    const assumptionKeys: string[] = [];
+
+    for (const key of keysToCheck) {
+      const prov = profile.provenance?.[key] ?? profile.provenanceDefault;
+      if (!prov) {
+        missingCount++;
+        missingKeys.push(key);
+      } else if (prov.level === "assumption") {
+        assumptionCount++;
+        assumptionKeys.push(key);
+      } else if (prov.level === "textbook") {
+        textbookCount++;
+      } else {
+        verifiedCount++;
+      }
+    }
+
+    provenanceSummary = {
+      totalChecked: keysToCheck.length,
+      missingCount,
+      assumptionCount,
+      textbookCount,
+      verifiedCount
+    };
+
+    if (missingCount > 0) {
+      issues.push({
+        id: "provenance-missing",
+        severity: "warn",
+        messageKey: "drc.provenanceMissing",
+        params: {
+          count: missingCount,
+          total: keysToCheck.length,
+          sampleKey: missingKeys[0]
+        }
+      });
+    }
+    if (assumptionCount > 0) {
+      issues.push({
+        id: "provenance-assumption",
+        severity: options.allowAssumptionProvenance ? "info" : "warn",
+        messageKey: "drc.provenanceAssumption",
+        params: {
+          count: assumptionCount,
+          total: keysToCheck.length,
+          sampleKey: assumptionKeys[0]
+        }
+      });
+    }
+  }
+
+  // 8. Phase-neighbor linear superposition crosstalk DRC (Item 2 — Voit 2011)
+  let crosstalkDoseDeviationPct: number | null = null;
+  let crosstalkVelocityDeviationPct: number | null = null;
+  const hasExplicitNeighbors =
+    Array.isArray(options.crosstalkNeighbors) && options.crosstalkNeighbors.length > 0;
+  const shouldCheckCrosstalk =
+    hasExplicitNeighbors ||
+    (options.checkWorstCaseSamePhaseCrosstalk !== false && phaseFactor >= 2);
+
+  if (shouldCheckCrosstalk) {
+    const ctModel = options.crosstalkConfig ?? createDefaultCrosstalkModel(phaseFactor);
+    const baselineVol =
+      simResult && simResult.drop_vol_pl > 0
+        ? simResult.drop_vol_pl
+        : profile.nominalDropClass_pl ?? 6.0;
+    const baselineVel =
+      simResult && simResult.drop_vel_m_s > 0 ? simResult.drop_vel_m_s : 6.0;
+
+    const ctRes = hasExplicitNeighbors
+      ? evaluateCrosstalkSuperposition({
+          baselineVelocity_m_s: baselineVel,
+          baselineVolume_pl: baselineVol,
+          neighbors: options.crosstalkNeighbors!,
+          scanSpeed_mm_s: maxScanSpeedMmS,
+          model: ctModel,
+          phaseCount: phaseFactor
+        })
+      : evaluateWorstCaseSamePhaseCrosstalk({
+          baselineVelocity_m_s: baselineVel,
+          baselineVolume_pl: baselineVol,
+          phaseCount: phaseFactor,
+          scanSpeed_mm_s: maxScanSpeedMmS,
+          model: ctModel
+        });
+
+    const doseDevPct = Number((Math.abs(ctRes.deltaVolumeRatio) * 100).toFixed(2));
+    const velDevPct = Number((Math.abs(ctRes.deltaVelocityRatio) * 100).toFixed(2));
+    crosstalkDoseDeviationPct = doseDevPct;
+    crosstalkVelocityDeviationPct = velDevPct;
+
+    const doseWarnPct = ctModel.doseWarnPct ?? 5.0;
+    const doseErrorPct = ctModel.doseErrorPct ?? 10.0;
+    const velocityWarnPct = ctModel.velocityWarnPct ?? 8.0;
+
+    if (doseDevPct >= doseErrorPct) {
+      issues.push({
+        id: "same-phase-crosstalk-dose-deviation",
+        severity: "error",
+        messageKey: "drc.samePhaseCrosstalkDoseError",
+        params: {
+          dosePct: doseDevPct,
+          velPct: velDevPct,
+          limitPct: doseErrorPct,
+          landingErrorUm: Number(ctRes.landingError_um.toFixed(1)),
+          phaseCount: ctModel.phaseCount,
+          isPlaceholderModel: ctModel.provenance.level === "assumption" ? 1 : 0,
+          provenanceLevel: ctModel.provenance.level
+        }
+      });
+    } else if (doseDevPct >= doseWarnPct || velDevPct >= velocityWarnPct) {
+      issues.push({
+        id: "same-phase-crosstalk-dose-deviation",
+        severity: "warn",
+        messageKey: "drc.samePhaseCrosstalkDoseWarn",
+        params: {
+          dosePct: doseDevPct,
+          velPct: velDevPct,
+          limitPct: doseWarnPct,
+          landingErrorUm: Number(ctRes.landingError_um.toFixed(1)),
+          phaseCount: ctModel.phaseCount,
+          isPlaceholderModel: ctModel.provenance.level === "assumption" ? 1 : 0,
+          provenanceLevel: ctModel.provenance.level
+        }
+      });
     }
   }
 
@@ -233,7 +458,12 @@ export function runDrc(
       residualRatio,
       residualGrade,
       offChannelPeak_v_eq: offChannelPeak,
-      offChannelMargin_v_eq: offChannelMargin
+      offChannelMargin_v_eq: offChannelMargin,
+      ...(provenanceSummary ? { provenanceSummary } : {}),
+      crosstalkDoseDeviationPct,
+      crosstalkVelocityDeviationPct,
+      offChannelWarnRatioUsed,
+      offChannelWarnRatioProvenanceLevel
     }
   };
 }
