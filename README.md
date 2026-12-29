@@ -4,12 +4,12 @@
 
 **简体中文** · [English](./README.en.md)
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.4.0-205b6d.svg)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v0.5.0-205b6d.svg)](CHANGELOG.md)
 [![在线演示](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E6%BC%94%E7%A4%BA-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![开源协议: MIT](https://img.shields.io/badge/%E5%8D%8F%E8%AE%AE-MIT-3c565f.svg)](LICENSE)
 [![内核](https://img.shields.io/badge/%E6%A0%B8%E5%BF%83%E5%BA%93-%E9%9B%B6DOM%20TypeScript-506872.svg)](packages/core)
 
-**压电喷墨界的 WaveDrom**：JSON5 源码与画布拖拽双向联动 · 一维声学/LEM 实时仿真 · DRC 设计检查 · 出版级矢量导出
+**压电喷墨界的 WaveDrom**：JSON5 源码与画布拖拽双向联动 · 4 大物理引擎（Bogy-Talke / LEM / 粘热 NCE / SPICE 梯形网络）· 单向断裂风险预测 · DRC 设计检查 · 出版级矢量导出
 
 **[🚀 打开零后端在线工作台 (GitHub Pages)](https://climbhilltmr.github.io/inkwave/)**
 

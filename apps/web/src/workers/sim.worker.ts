@@ -108,7 +108,9 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
       self.postMessage(res);
     } else if (msg.type === "calibrate") {
       const points = parseCalibrationCsv(msg.csvText);
-      const result = calibratePhysicsModel(msg.doc, points, msg.engine, {
+      const calEngine: "bogy-talke-1d" | "lem-helmholtz" =
+        msg.engine === "lem-helmholtz" ? "lem-helmholtz" : "bogy-talke-1d";
+      const result = calibratePhysicsModel(msg.doc, points, calEngine, {
         fitTauN: msg.fitTauN ?? true,
         waveformsById: msg.waveformsById,
         onProgress: (pct) => {

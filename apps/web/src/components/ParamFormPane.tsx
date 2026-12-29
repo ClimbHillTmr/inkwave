@@ -1,11 +1,14 @@
 import { useMemo, useState } from "react";
 import {
   DEFAULT_HEAD_PROFILES,
+  DEFAULT_NCE_PARAMS,
+  DEFAULT_SPICE_LADDER_PARAMS,
   PROVENANCE_LEVEL_META,
   encodeBitTrackString,
   evaluateCrosstalkSuperposition,
   parseBitTrack,
   resolveCrosstalkModelFromOverride,
+  simulateNozzleJettingOneWay,
   type BogyTalkeParams,
   type CrosstalkNeighborActivity,
   type CrosstalkOverridePlugin,
@@ -14,13 +17,15 @@ import {
   type InkWaveDocument,
   type InkWavePluginPack,
   type LemParams,
+  type NceViscothermalParams,
   type ParameterProvenance,
   type PhaseLabel,
   type PhysicsEngineId,
   type ProvenanceLevel,
   type PwlSegment,
   type SharedWallAlignment,
-  type SimulationResult
+  type SimulationResult,
+  type SpiceLadderParams
 } from "@inkwave/core";
 import { DICT, type Lang } from "../i18n/dict.js";
 import { parseAndValidatePluginPackText } from "../pluginLoader.js";
@@ -315,6 +320,38 @@ export function ParamFormPane({
     });
   };
 
+  const nceParams: NceViscothermalParams = {
+    ...DEFAULT_NCE_PARAMS,
+    ...doc.physics?.nceViscothermal
+  };
+
+  const spiceParams: SpiceLadderParams = {
+    ...DEFAULT_SPICE_LADDER_PARAMS,
+    ...doc.physics?.spiceLadder
+  };
+
+  const updateNce = (patch: Partial<NceViscothermalParams>) => {
+    onUpdateDoc({
+      ...doc,
+      physics: {
+        ...doc.physics,
+        engine: "nce-viscothermal-1d",
+        nceViscothermal: { ...nceParams, ...patch }
+      }
+    });
+  };
+
+  const updateSpice = (patch: Partial<SpiceLadderParams>) => {
+    onUpdateDoc({
+      ...doc,
+      physics: {
+        ...doc.physics,
+        engine: "spice-ladder",
+        spiceLadder: { ...spiceParams, ...patch }
+      }
+    });
+  };
+
   const updateSegment = (idx: number, patch: Partial<PwlSegment>) => {
     if (!doc.pwl) return;
     const next = structuredClone(doc);
@@ -423,6 +460,32 @@ export function ParamFormPane({
     }
   };
 
+  const jettingPreview = useMemo(() => {
+    if (!sim) return null;
+    const synthCompiled = {
+      name: doc.name,
+      mode: doc.mode,
+      duration_us: 0,
+      dt_us: sim.t_us.length > 1 ? sim.t_us[1] - sim.t_us[0] : 0.02,
+      t_us: sim.t_us,
+      v: new Float64Array(sim.t_us.length),
+      breakpoints: [],
+      segments: [],
+      triggers: [],
+      vMin: 0,
+      vMax: 0,
+      peakSlew_v_per_us: 0,
+      sumDeltaV2: 0,
+      returnToBaselineError_v: 0,
+      baseline_v: 0
+    };
+    return simulateNozzleJettingOneWay(synthCompiled, sim, {
+      ...(selectedProfile.nozzleDiameter_um !== undefined
+        ? { nozzleDiameter_um: selectedProfile.nozzleDiameter_um }
+        : {})
+    });
+  }, [sim, doc.name, doc.mode, selectedProfile.nozzleDiameter_um]);
+
   return (
     <div className="divide-y divide-[var(--line)] iw-text-sm h-full overflow-y-auto">
       {/* Section 1: Profile & Physics Engine */}
@@ -458,6 +521,8 @@ export function ParamFormPane({
             >
               <option value="bogy-talke-1d">Bogy-Talke 1D acoustic</option>
               <option value="lem-helmholtz">Helmholtz LEM (RLC RK4)</option>
+              <option value="nce-viscothermal-1d">Beltman/Wijshoff NCE 1D (viscothermal)</option>
+              <option value="spice-ladder">Symmetric Chamber/2 SPICE ladder</option>
             </select>
           </div>
         </div>
@@ -799,11 +864,145 @@ export function ParamFormPane({
             ? lang === "zh"
               ? "Bogy-Talke 一维声学参数（全部 6 项）"
               : "Bogy-Talke 1D acoustic parameters (all 6)"
-            : lang === "zh"
-              ? "Helmholtz 集总模型参数（全部 6 项）"
-              : "Helmholtz LEM parameters (all 6)"}
+            : activeEngine === "lem-helmholtz"
+              ? lang === "zh"
+                ? "Helmholtz 集总模型参数（全部 6 项）"
+                : "Helmholtz LEM parameters (all 6)"
+              : activeEngine === "nce-viscothermal-1d"
+                ? lang === "zh"
+                  ? "5 段粘热 NCE 声学参数"
+                  : "5-segment viscothermal NCE parameters"
+                : lang === "zh"
+                  ? "对称 Chamber/2 SPICE 梯形网络参数"
+                  : "Symmetric Chamber/2 SPICE ladder parameters"}
         </div>
-        {activeEngine === "bogy-talke-1d" ? (
+        {activeEngine === "nce-viscothermal-1d" ? (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>η (cP)</span>
+                <span className="text-[var(--ink)] font-semibold">{nceParams.viscosity_cp.toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={30}
+                step={0.5}
+                className="w-full accent-[var(--accent)]"
+                value={nceParams.viscosity_cp}
+                onChange={(e) => updateNce({ viscosity_cp: Number(e.target.value) })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>c<sub>0</sub> (m/s)</span>
+                <span className="text-[var(--ink)] font-semibold">{nceParams.c0_m_s.toFixed(0)}</span>
+              </div>
+              <input
+                type="range"
+                min={800}
+                max={1600}
+                step={20}
+                className="w-full accent-[var(--accent)]"
+                value={nceParams.c0_m_s}
+                onChange={(e) => updateNce({ c0_m_s: Number(e.target.value) })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>P<sub>cap</sub> (V-eq)</span>
+                <span className="text-[var(--ink)] font-semibold">{nceParams.p_cap_v.toFixed(1)}</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={32}
+                step={0.5}
+                className="w-full accent-[var(--accent)]"
+                value={nceParams.p_cap_v}
+                onChange={(e) => updateNce({ p_cap_v: Number(e.target.value) })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>τ<sub>n</sub> (µs)</span>
+                <span className="text-[var(--ink)] font-semibold">{nceParams.tau_n_us.toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.1}
+                max={1.5}
+                step={0.02}
+                className="w-full accent-[var(--accent)]"
+                value={nceParams.tau_n_us}
+                onChange={(e) => updateNce({ tau_n_us: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+        ) : activeEngine === "spice-ladder" ? (
+          <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>g<sub>pzt</sub> (Pa/V)</span>
+                <span className="text-[var(--ink)] font-semibold">{spiceParams.piezo_gain_pa_per_v.toFixed(0)}</span>
+              </div>
+              <input
+                type="range"
+                min={200}
+                max={3500}
+                step={50}
+                className="w-full accent-[var(--accent)]"
+                value={spiceParams.piezo_gain_pa_per_v}
+                onChange={(e) => updateSpice({ piezo_gain_pa_per_v: Number(e.target.value) })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>P<sub>cap</sub> (Pa)</span>
+                <span className="text-[var(--ink)] font-semibold">{spiceParams.p_cap_pa.toFixed(0)}</span>
+              </div>
+              <input
+                type="range"
+                min={1500}
+                max={10000}
+                step={100}
+                className="w-full accent-[var(--accent)]"
+                value={spiceParams.p_cap_pa}
+                onChange={(e) => updateSpice({ p_cap_pa: Number(e.target.value) })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>C<sub>m</sub> (1e-20)</span>
+                <span className="text-[var(--ink)] font-semibold">{(spiceParams.c_m * 1e20).toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={5.0}
+                step={0.1}
+                className="w-full accent-[var(--accent)]"
+                value={spiceParams.c_m * 1e20}
+                onChange={(e) => updateSpice({ c_m: Number(e.target.value) * 1e-20 })}
+              />
+            </label>
+            <label className="space-y-0.5">
+              <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
+                <span>R<sub>n</sub> (1e12)</span>
+                <span className="text-[var(--ink)] font-semibold">{(spiceParams.r_n * 1e-12).toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min={0.4}
+                max={6.0}
+                step={0.1}
+                className="w-full accent-[var(--accent)]"
+                value={spiceParams.r_n * 1e-12}
+                onChange={(e) => updateSpice({ r_n: Number(e.target.value) * 1e12 })}
+              />
+            </label>
+          </div>
+        ) : activeEngine === "bogy-talke-1d" ? (
           <div className="grid grid-cols-2 gap-x-3 gap-y-2.5">
             <label className="space-y-0.5">
               <div className="flex items-center justify-between gap-1 text-[var(--muted)]">
@@ -1077,6 +1276,57 @@ export function ParamFormPane({
               />
             </label>
           </div>
+        )}
+
+        {/* One-way Nozzle Jetting Breakup & Satellite Risk Preview */}
+        {jettingPreview && (
+          <details className="rounded border border-[var(--line)] bg-[var(--surface-subtle)] px-2.5 py-2 space-y-1.5">
+            <summary className="cursor-pointer flex flex-wrap items-center justify-between gap-2 select-none">
+              <span className="font-semibold text-[var(--ink)]">
+                {lang === "zh" ? "单向喷嘴断裂与卫星滴风险" : "One-way nozzle break-off & satellite risk"}
+              </span>
+              <span
+                className="text-[10px] leading-tight px-1.5 py-0.5 rounded font-medium"
+                style={{
+                  color:
+                    jettingPreview.pinchOffStatus === "clean_single_drop"
+                      ? "var(--sage)"
+                      : jettingPreview.pinchOffStatus === "satellite_breakup"
+                        ? "var(--danger)"
+                        : "var(--warn)",
+                  background: "var(--surface)"
+                }}
+              >
+                {jettingPreview.pinchOffStatus}
+              </span>
+            </summary>
+            <div className="grid grid-cols-3 gap-2 pt-1.5 border-t border-[var(--line)] text-[11px] tabular-nums">
+              <div>
+                <div className="text-[var(--muted)]">{lang === "zh" ? "断裂时间" : "Pinch-off"}</div>
+                <div className="font-semibold text-[var(--ink)]">
+                  {jettingPreview.pinchOffTime_us !== null
+                    ? `${jettingPreview.pinchOffTime_us.toFixed(1)} µs`
+                    : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--muted)]">{lang === "zh" ? "液丝长径比" : "Aspect L/D"}</div>
+                <div className="font-semibold text-[var(--ink)]">
+                  {jettingPreview.ligamentAspectRatio.toFixed(2)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[var(--muted)]">{lang === "zh" ? "卫星风险" : "Sat. risk"}</div>
+                <div className="font-semibold text-[var(--ink)]">
+                  {(jettingPreview.satelliteRiskScore * 100).toFixed(0)}%
+                </div>
+              </div>
+              <div className="col-span-3 text-[var(--muted)]">
+                Oh {jettingPreview.oh.toFixed(3)} · Z {jettingPreview.zNumber.toFixed(2)} · Rayleigh crit{" "}
+                {jettingPreview.rayleighCriticalRatio.toFixed(2)} · {jettingPreview.couplingMode}
+              </div>
+            </div>
+          </details>
         )}
 
         {/* Collapsible Crosstalk (Phase-Neighbor · Voit 2011) Sub-block */}

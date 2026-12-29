@@ -12,6 +12,8 @@ import {
   evaluateMeniscusLatency,
   exportAwgCsv,
   exportGenericCsv,
+  exportLevelSetBoundarySpec,
+  exportSpiceChamberNetlist,
   exportSpicePwl,
   generatePythonScript,
   parseCalibrationCsv,
@@ -25,12 +27,14 @@ import {
   runParameterSweep1D,
   runParameterSweep2D,
   runPhysicsSimulation,
+  simulateNozzleJettingOneWay,
   type CrosstalkNeighborActivity,
   type FrequencyCalibrationOptions,
   type HeadProfile,
   type InkWaveDocument,
   type InkWavePluginPack,
   type InkWaveRegistry,
+  type PhysicsConfig,
   type PhysicsEngineId,
   type SvgSkinId,
   type SweepTargetSpec
@@ -69,6 +73,7 @@ const VALUE_FLAGS = new Set([
   "--fit-mode",
   "--engine",
   "--waveforms",
+  "--export-spice-circuit",
   "-o"
 ]);
 
@@ -217,9 +222,26 @@ function writeOrPrint(content: string, outPath: string | undefined, label: strin
   }
 }
 
+const VALID_ENGINES = new Set<PhysicsEngineId>([
+  "bogy-talke-1d",
+  "lem-helmholtz",
+  "nce-viscothermal-1d",
+  "spice-ladder"
+]);
+
+function parseEngineFlag(raw: string | undefined): PhysicsEngineId | undefined {
+  if (raw === undefined) return undefined;
+  if (!VALID_ENGINES.has(raw as PhysicsEngineId)) {
+    throw new Error(
+      `Flag '--engine' expects bogy-talke-1d|lem-helmholtz|nce-viscothermal-1d|spice-ladder, got '${raw}'`
+    );
+  }
+  return raw as PhysicsEngineId;
+}
+
 function printHelp(): void {
   console.log(
-    `InkWave CLI v0.4.0 (Offline Simulation, Analysis & Vector Rendering)
+    `InkWave CLI v0.5.0 (Offline Simulation, Analysis & Vector Rendering)
 
 Global Options:
   --plugin-pack <path.json>          Load & validate InkWavePluginPack JSON (repeatable)
@@ -228,20 +250,25 @@ Commands:
   inkwave render <in.json5> -o <out.svg> [options]
     --skin nature-light|dark-slides|mono-print
     --lang en|zh  --profile <id>  --grayscale <level>
+    --engine bogy-talke-1d|lem-helmholtz|nce-viscothermal-1d|spice-ladder
     --compare <ghost.json5>  --scope <scope.csv>
     --dpi <N>  --width <px>  --show-grayscale-overlay
     --no-triggers  --no-acoustic
 
   inkwave lint <in.json5> [--profile <id>] [--grayscale <level>] [--dpi <N>]
+    [--engine bogy-talke-1d|lem-helmholtz|nce-viscothermal-1d|spice-ladder]
     [--fail-on-warn] [--allow-assumption-provenance]
     [--neighbor-firing none|single-phase|both-phase]
 
   inkwave info <in.json5> [--profile <id>] [--grayscale <level>] [--dpi <N>]
+    [--engine bogy-talke-1d|lem-helmholtz|nce-viscothermal-1d|spice-ladder]
+    [--jetting] [--export-spice-circuit <out.cir>]
     [--neighbor-firing none|single-phase|both-phase] [--idle-ms <N>]
 
   inkwave latency [<in.json5>] --idle-ms <N> [--amp-v <V>] [--profile <id>] [-o <out.json>]
 
   inkwave sweep <in.json5> [options]
+    --engine bogy-talke-1d|lem-helmholtz|nce-viscothermal-1d|spice-ladder
     --timing-min <num> --timing-max <num> [--timing-steps <N>]
     --volt-min <num>   --volt-max <num>   [--volt-steps <N>]
     --vol-min <pL>     --vol-max <pL>
@@ -253,7 +280,7 @@ Commands:
     --waveforms <id1=file1.json5,id2=file2.json5>  --no-fit-tau-n
     --n-pulses <N>  --fit-mode strict|coupled [-o <out.json>]
 
-  inkwave export <in.json5> --format csv|pwl|awg|py [--grayscale <level>] [-o <out>]`
+  inkwave export <in.json5> --format csv|pwl|spice-circuit|level-set|awg|py [--grayscale <level>] [-o <out>]`
   );
 }
 
@@ -428,8 +455,18 @@ function main(): void {
   const doc = loadDoc(inputFile);
   const compiled = compileWaveform(doc, { grayscaleLevel });
   const profile = registry.getHeadProfile(profileFlag ?? doc.headProfileId);
-  const effectivePhysics = doc.physics ?? profile.defaultPhysics;
+  const engineOverride = parseEngineFlag(getFlag(subArgs, "--engine"));
+  const basePhysics: PhysicsConfig = doc.physics ?? profile.defaultPhysics;
+  const effectivePhysics: PhysicsConfig = engineOverride
+    ? { ...basePhysics, engine: engineOverride }
+    : basePhysics;
   const sim = runPhysicsSimulation(compiled, effectivePhysics);
+
+  const spiceCircuitOut = getFlag(subArgs, "--export-spice-circuit");
+  if (spiceCircuitOut) {
+    const cir = exportSpiceChamberNetlist(compiled, effectivePhysics.spiceLadder);
+    writeFileSync(resolve(spiceCircuitOut), cir, "utf8");
+  }
 
   if (cmd === "render") {
     const outPath = getFlag(subArgs, "-o") ?? "waveform.svg";
@@ -585,6 +622,15 @@ function main(): void {
           })()
         : undefined;
 
+    const includeJetting = hasFlag(subArgs, "--jetting");
+    const nozzleJetting = includeJetting
+      ? simulateNozzleJettingOneWay(compiled, sim, {
+          ...(profile.nozzleDiameter_um !== undefined
+            ? { nozzleDiameter_um: profile.nozzleDiameter_um }
+            : {})
+        })
+      : undefined;
+
     const summary: Record<string, unknown> = {
       name: compiled.name,
       mode: compiled.mode,
@@ -615,6 +661,7 @@ function main(): void {
       provenanceSummary: report.metrics.provenanceSummary ?? null,
       ...(crosstalk ? { crosstalk } : {}),
       ...(firstDropLatency ? { firstDropLatency } : {}),
+      ...(nozzleJetting ? { nozzleJetting } : {}),
       drc: {
         errorCount: report.errorCount,
         warnCount: report.warnCount,
@@ -699,7 +746,9 @@ function main(): void {
       console.error("Error: calibrate requires --data <calibration.csv> (or --csv <path>)");
       process.exit(2);
     }
-    const engine = (getFlag(subArgs, "--engine") ?? effectivePhysics.engine) as PhysicsEngineId;
+    const rawCalEngine = getFlag(subArgs, "--engine") ?? effectivePhysics.engine;
+    const engine: "bogy-talke-1d" | "lem-helmholtz" =
+      rawCalEngine === "lem-helmholtz" ? "lem-helmholtz" : "bogy-talke-1d";
     const fitTauN = !hasFlag(subArgs, "--no-fit-tau-n");
     const outPath = getFlag(subArgs, "-o");
 
@@ -733,10 +782,23 @@ function main(): void {
     let content = "";
     if (fmt === "csv") content = exportGenericCsv(compiled);
     else if (fmt === "pwl") content = exportSpicePwl(compiled);
+    else if (fmt === "spice-circuit")
+      content = exportSpiceChamberNetlist(compiled, effectivePhysics.spiceLadder);
+    else if (fmt === "level-set")
+      content =
+        JSON.stringify(
+          exportLevelSetBoundarySpec(compiled, sim, {
+            ...(profile.nozzleDiameter_um !== undefined
+              ? { nozzleDiameter_um: profile.nozzleDiameter_um }
+              : {})
+          }),
+          null,
+          2
+        ) + "\n";
     else if (fmt === "awg") content = exportAwgCsv(compiled);
     else if (fmt === "py") content = generatePythonScript(doc, compiled);
     else {
-      console.error(`Unknown format '${fmt}'. Use csv|pwl|awg|py.`);
+      console.error(`Unknown format '${fmt}'. Use csv|pwl|spice-circuit|level-set|awg|py.`);
       process.exit(2);
     }
     writeOrPrint(content, outPath, `Exported ${fmt}`);

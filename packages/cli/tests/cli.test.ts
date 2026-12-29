@@ -403,11 +403,38 @@ describe("@inkwave/cli v0.4.0 commands", () => {
     expect(freq.params.opw_us).toBeCloseTo(500 / freq.params.f_h_khz, 2);
   });
 
-  it("exports csv, pwl, awg, and py formats", () => {
-    for (const fmt of ["csv", "pwl", "awg", "py"] as const) {
+  it("exports csv, pwl, spice-circuit, level-set, awg, and py formats", () => {
+    for (const fmt of ["csv", "pwl", "spice-circuit", "level-set", "awg", "py"] as const) {
       const res = runCli(["export", uniPath, "--format", fmt]);
       expect(res.status).toBe(0);
       expect(res.stdout.length).toBeGreaterThan(50);
     }
+  });
+
+  it("supports v0.5.0 --engine, --jetting, and --export-spice-circuit CLI flags", () => {
+    const outCir = join(workDir, "chamber.cir");
+    const nceRes = runCli([
+      "info",
+      uniPath,
+      "--engine",
+      "nce-viscothermal-1d",
+      "--jetting",
+      "--export-spice-circuit",
+      outCir
+    ]);
+    expect(nceRes.status).toBe(0);
+    const nceInfo = JSON.parse(nceRes.stdout);
+    expect(nceInfo.physicsEngine).toBe("nce-viscothermal-1d");
+    expect(nceInfo.nozzleJetting.couplingMode).toBe("one-way");
+    expect(nceInfo.nozzleJetting.rayleighCriticalRatio).toBeGreaterThan(4.0);
+    const cirText = readFileSync(outCir, "utf8");
+    expect(cirText).toContain("Cm1 nmen 0");
+    expect(cirText).toContain("D1 nmen ncap diode1");
+
+    const spRes = runCli(["info", uniPath, "--engine", "spice-ladder"]);
+    expect(spRes.status).toBe(0);
+    const spInfo = JSON.parse(spRes.stdout);
+    expect(spInfo.physicsEngine).toBe("spice-ladder");
+    expect(spInfo.drop_vol_pl).toBeGreaterThan(0);
   });
 });

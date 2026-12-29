@@ -4,12 +4,12 @@
 
 [简体中文](./README.md) · **English**
 
-[![Version](https://img.shields.io/badge/Version-v0.4.0-205b6d.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v0.5.0-205b6d.svg)](CHANGELOG.md)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-3e6965.svg)](https://climbhilltmr.github.io/inkwave/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3c565f.svg)](LICENSE)
 [![Core](https://img.shields.io/badge/Core-Zero--DOM%20TypeScript-506872.svg)](packages/core)
 
-**WaveDrom for Piezo Inkjet** — Bidirectional JSON5 & Draggable Canvas · 1D Acoustic/LEM Simulation · DRC Linter · Publication Vector Exports
+**WaveDrom for Piezo Inkjet** — Bidirectional JSON5 & Draggable Canvas · 4 Physics Engines (Bogy-Talke / LEM / Viscothermal NCE / SPICE Ladder) · One-Way Break-Off Solver · DRC Linter · Publication Vector Exports
 
 **[🚀 Launch Live Browser Workbench (GitHub Pages)](https://climbhilltmr.github.io/inkwave/)**
 

@@ -892,7 +892,7 @@ export function App() {
       {/* Compact Single-Line Safety & Clean-Room Footer */}
       <footer className="border-t border-[var(--line)] bg-[var(--surface)] py-1.5 px-4 iw-text-sm text-[var(--muted)] shrink-0">
         <div className="max-w-[1520px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-1">
-          <span>MIT License · InkWave v0.4.0 Clean-Room Open-Source Project</span>
+          <span>MIT License · InkWave v0.5.0 Clean-Room Open-Source Project</span>
           <span className="truncate max-w-full">{t.disclaimer}</span>
         </div>
       </footer>

@@ -183,9 +183,13 @@ function validatePhysicsBlock(value: unknown, path: string, errors: string[]): v
   if (
     value.engine !== undefined &&
     value.engine !== "bogy-talke-1d" &&
-    value.engine !== "lem-helmholtz"
+    value.engine !== "lem-helmholtz" &&
+    value.engine !== "nce-viscothermal-1d" &&
+    value.engine !== "spice-ladder"
   ) {
-    errors.push(`'${path}.engine' must be 'bogy-talke-1d' or 'lem-helmholtz'`);
+    errors.push(
+      `'${path}.engine' must be 'bogy-talke-1d', 'lem-helmholtz', 'nce-viscothermal-1d', or 'spice-ladder'`
+    );
   }
   if (value.dt_us !== undefined) {
     validateFiniteNumber(value.dt_us, `${path}.dt_us`, errors, { gt: 0 });
@@ -231,6 +235,12 @@ function validatePhysicsBlock(value: unknown, path: string, errors: string[]): v
         validateFiniteNumber(lem.velocity_efficiency, `${path}.lem.velocity_efficiency`, errors, { gt: 0, max: 2 });
       }
     }
+  }
+  if (value.nceViscothermal !== undefined && !isPlainObject(value.nceViscothermal)) {
+    errors.push(`'${path}.nceViscothermal' must be an object`);
+  }
+  if (value.spiceLadder !== undefined && !isPlainObject(value.spiceLadder)) {
+    errors.push(`'${path}.spiceLadder' must be an object`);
   }
 }
 

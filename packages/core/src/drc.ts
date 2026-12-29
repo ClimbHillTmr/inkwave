@@ -61,7 +61,7 @@ function collectActiveProvenanceKeys(
     if (profile.defaultPhysics.lem.velocity_efficiency !== undefined) {
       keys.push("defaultPhysics.lem.velocity_efficiency");
     }
-  } else if (profile.defaultPhysics.bogyTalke) {
+  } else if (activeEngine === "bogy-talke-1d" && profile.defaultPhysics.bogyTalke) {
     keys.push(
       "defaultPhysics.bogyTalke.t_a_us",
       "defaultPhysics.bogyTalke.r_ref",

@@ -37,6 +37,15 @@ where $s_0 = 1$ and $s_m = (-1)^m r_{\text{ref}}^{m-1}(1 + r_{\text{ref}})$ for 
 Integrated via 4th-order Runge–Kutta in `float64`:
 $$\ddot{p} + 2\zeta\omega_0 \dot{p} + \omega_0^2 p = -g \omega_0 \frac{dV}{dt}, \quad \omega_0 = 2\pi f_{\text{res}}$$
 
+### 3.2b 5-Segment Viscothermal NCE (`physics/nceViscothermal.ts`)
+Pure `float64` zero-DOM Radix-2 FFT/IFFT solving a 10×10 complex boundary-continuity system across 5 piecewise constant-property channel segments with planar-slit Womersley viscous factor $B(\omega) = 1 - \tanh(\lambda_v)/\lambda_v$ and small-$\omega$ Taylor regularization (Beltman 1998; Wijshoff 2010; Sivaramakrishnan & Boltryk 2014). Uses the attenuated wave basis $e^{-\gamma_j \xi}, e^{-\gamma_j(L_j-\xi)}$ with $\operatorname{Re}(\gamma_j) \ge 0$ to guarantee exponential boundedness at all frequencies.
+
+### 3.2c Symmetric `Chamber/2 + C_m + D_jet` SPICE Ladder (`physics/spiceLadder.ts`)
+Pure `float64` RK4 state-space solver for two symmetric 4-section distributed RLC chamber half-branches feeding a central nozzle (`R_n, L_n`) with parallel meniscus capillary compliance `C_m` and smooth Laplace threshold rectifier `D_jet` (Sivaramakrishnan & Boltryk 2014). `simulateMultiShotBurst()` carries full RLC and meniscus charge state across consecutive shots to quantify low- vs. high-frequency DoD acoustic modulation. `exportSpiceChamberNetlist()` writes runnable Ngspice/LTspice `.cir` circuit netlists.
+
+### 3.2d One-Way Coupled Nozzle Break-Off & Level-Set BC (`physics/nozzleJetting.ts`)
+Strict one-way coupling (no acoustic back-coupling): mass-conserving Lagrangian fluid discs driven by the upstream nozzle velocity pulse with exact axisymmetric Young-Laplace curvature and an unconditionally stable implicit tridiagonal Trouton extensional viscosity ($3\mu$) step (Eggers & Villermaux 2008; Liu et al. 2022). Reports `pinchOffStatus`, `pinchOffTime_us`, `ligamentAspectRatio`, `satelliteRiskScore`, and `rayleighCriticalRatio`, and `exportLevelSetBoundarySpec()` emits SI COMSOL 2D axisymmetric Level-Set boundary payloads with a $h_{\max} \le D/24$ mesh guard.
+
 ### 3.3 Multi-Lobe Nozzle Outflow, Velocity Proxy & Off-Channel Safety
 After release time $t_{\text{rel}}$, whenever $p(t) > P_{\text{cap}}$, meniscus outflow proxy $q(t)$ evolves via $\tau_n \dot{q} + q = p(t) - P_{\text{cap}}$. Each positive ejection lobe is accumulated independently (`subdrop_volumes_pl`, `subdrop_count`) and summed into `vol_impulse_v_us` / `drop_vol_pl`. Per-lobe drop velocity (`drop_vel_m_s`, `subdrop_velocities_m_s`, `subdrop_vel_spread_m_s`) is computed via momentum-flux integration:
 $$v_{\text{lobe}} = \kappa_v \cdot \frac{1000\,s_V}{A_n} \cdot \frac{\int q(t)^2\,dt}{\int q(t)\,dt}$$

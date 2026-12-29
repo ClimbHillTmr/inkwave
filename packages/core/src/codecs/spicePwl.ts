@@ -1,4 +1,5 @@
-import type { CompiledWaveform, InkWaveDocument, PwlSegment } from "../types.js";
+import { DEFAULT_SPICE_LADDER_PARAMS } from "../physics/spiceLadder.js";
+import type { CompiledWaveform, InkWaveDocument, PwlSegment, SpiceLadderParams } from "../types.js";
 
 export function exportSpicePwl(compiled: CompiledWaveform, sourceName = "Vdrive"): string {
   const header = `* InkWave Offline Simulation Export (Not hardware-certified)\n* Waveform: ${compiled.name}\n`;
@@ -6,6 +7,98 @@ export function exportSpicePwl(compiled: CompiledWaveform, sourceName = "Vdrive"
     .map((bp) => `${bp.t_us.toFixed(4)}u ${bp.v.toFixed(4)}`)
     .join(" ");
   return `${header}${sourceName} n_pos n_neg PWL(${pairs})\n`;
+}
+
+export interface SpiceChamberNetlistOptions {
+  /** SPICE diode saturation current parameter (default 1e-11) */
+  diodeIs?: number;
+  /** SPICE diode emission coefficient N (default 65000, Sivaramakrishnan & Boltryk 2014) */
+  diodeN?: number;
+  /** Transient stop time in microseconds (default duration + 6 us) */
+  tranStop_us?: number;
+  /** Transient max step in nanoseconds (default 20 ns) */
+  tranStep_ns?: number;
+}
+
+/**
+ * Exports a runnable Ngspice/LTspice .cir equivalent circuit netlist for the symmetric
+ * Chamber/2 4-section distributed RLC ladder + meniscus capillary compliance (Cm1) +
+ * Laplace threshold rectifier diode (D1) driven by a PWL(...) waveform source.
+ *
+ * Literature basis:
+ *   S. Sivaramakrishnan & P. Boltryk, COMSOL Conference Cambridge (2014).
+ */
+export function exportSpiceChamberNetlist(
+  compiled: CompiledWaveform,
+  paramsInput?: Partial<SpiceLadderParams>,
+  options?: SpiceChamberNetlistOptions
+): string {
+  const p: SpiceLadderParams = { ...DEFAULT_SPICE_LADDER_PARAMS, ...paramsInput };
+  const m = Math.max(1, Math.min(8, Math.round(p.sections_per_half ?? 4)));
+  const gain = p.piezo_gain_pa_per_v;
+  const baseV = compiled.baseline_v;
+  const tranStopUs = options?.tranStop_us ?? Math.max(10, compiled.duration_us + 6);
+  const tranStepNs = options?.tranStep_ns ?? 20;
+  const diodeIs = options?.diodeIs ?? 1e-11;
+  const diodeN = options?.diodeN ?? 65000;
+
+  const pwlPairs = compiled.breakpoints
+    .map((bp) => `${bp.t_us.toFixed(4)}u ${(-gain * (bp.v - baseV)).toFixed(2)}`)
+    .join(" ");
+
+  const lines: string[] = [
+    `* InkWave v0.5.0 Symmetric Chamber/2 Equivalent Circuit Netlist`,
+    `* Offline Simulation Only — Not hardware-certified`,
+    `* Waveform: ${compiled.name} (${compiled.mode}, duration=${compiled.duration_us.toFixed(3)} us)`,
+    `* Topology: Symmetric Chamber/2 (${m} RLC sections/half) + Cm1 + D1`,
+    ``,
+    `* Piezo-equivalent pressure drive (1 V == 1 Pa analogy; negative draw -> positive release)`,
+    `Vpzt npzt 0 PWL(${pwlPairs})`,
+    ``
+  ];
+
+  // Left half-branch (supply manifold -> central nozzle node nmid)
+  lines.push(`* Left Chamber/2 RLC ladder`);
+  lines.push(`Rin_L 0 lm0 ${p.r_in.toExponential(4)}`);
+  lines.push(`Lin_L lm0 l0 ${p.l_in.toExponential(4)}`);
+  for (let i = 0; i < m; i++) {
+    const nextNode = i === m - 1 ? "nmid" : `l${i + 1}`;
+    lines.push(`Cc_L${i} l${i} npzt ${p.c_c2.toExponential(4)}`);
+    lines.push(`Rc_L${i} l${i} lx${i} ${p.r_c.toExponential(4)}`);
+    lines.push(`Lc_L${i} lx${i} ${nextNode} ${p.l_c.toExponential(4)}`);
+  }
+  lines.push(``);
+
+  // Center node compliance
+  lines.push(`* Central cavity compliance node feeding nozzle`);
+  lines.push(`Cc_M nmid npzt ${p.c_c2.toExponential(4)}`);
+  lines.push(``);
+
+  // Right half-branch (return manifold -> central nozzle node nmid)
+  lines.push(`* Right Chamber/2 RLC ladder`);
+  lines.push(`Rin_R 0 rm0 ${p.r_in.toExponential(4)}`);
+  lines.push(`Lin_R rm0 r0 ${p.l_in.toExponential(4)}`);
+  for (let i = 0; i < m; i++) {
+    const nextNode = i === m - 1 ? "nmid" : `r${i + 1}`;
+    lines.push(`Cc_R${i} r${i} npzt ${p.c_c2.toExponential(4)}`);
+    lines.push(`Rc_R${i} r${i} rx${i} ${p.r_c.toExponential(4)}`);
+    lines.push(`Lc_R${i} rx${i} ${nextNode} ${p.l_c.toExponential(4)}`);
+  }
+  lines.push(``);
+
+  // Central nozzle + meniscus compliance Cm1 + Laplace threshold diode D1
+  lines.push(`* Nozzle orifice branch, meniscus capillary compliance Cm1, and threshold diode D1`);
+  lines.push(`Rn nmid nx ${p.r_n.toExponential(4)}`);
+  lines.push(`Ln nx nmen ${p.l_n.toExponential(4)}`);
+  lines.push(`Cm1 nmen 0 ${p.c_m.toExponential(4)}`);
+  lines.push(`Vcap ncap 0 ${p.p_cap_pa.toFixed(2)}`);
+  lines.push(`D1 nmen ncap diode1`);
+  lines.push(`Rleak nmen 0 1e18`);
+  lines.push(`.model diode1 D(IS=${diodeIs.toExponential(2)} N=${diodeN})`);
+  lines.push(``);
+  lines.push(`.tran ${tranStepNs.toFixed(1)}n ${tranStopUs.toFixed(2)}u`);
+  lines.push(`.end`);
+  return lines.join("\n") + "\n";
 }
 
 function parseSpiceTimeUs(token: string): number {

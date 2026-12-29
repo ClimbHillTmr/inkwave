@@ -10,6 +10,8 @@ import type {
   SweepCellClassification,
   SweepTargetSpec
 } from "../types.js";
+import { DEFAULT_NCE_PARAMS } from "./nceViscothermal.js";
+import { DEFAULT_SPICE_LADDER_PARAMS } from "./spiceLadder.js";
 import { runPhysicsSimulation } from "./index.js";
 
 export interface SweepRunOptions {
@@ -34,6 +36,18 @@ function withOptionalNozzle(
       velocity_efficiency: base.lem?.velocity_efficiency,
       ...base.lem,
       nozzle_diameter_um: base.lem?.nozzle_diameter_um ?? nozzleDiameter_um
+    };
+  } else if (base.engine === "nce-viscothermal-1d") {
+    base.nceViscothermal = {
+      ...DEFAULT_NCE_PARAMS,
+      ...base.nceViscothermal,
+      nozzle_diameter_um: base.nceViscothermal?.nozzle_diameter_um ?? nozzleDiameter_um
+    };
+  } else if (base.engine === "spice-ladder") {
+    base.spiceLadder = {
+      ...DEFAULT_SPICE_LADDER_PARAMS,
+      ...base.spiceLadder,
+      nozzle_diameter_um: base.spiceLadder?.nozzle_diameter_um ?? nozzleDiameter_um
     };
   } else {
     base.bogyTalke = {

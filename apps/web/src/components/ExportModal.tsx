@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import {
   exportAwgCsv,
   exportGenericCsv,
+  exportLevelSetBoundarySpec,
+  exportSpiceChamberNetlist,
   exportSpicePwl,
   generatePythonScript,
   importGenericCsv,
@@ -187,6 +189,29 @@ export function ExportModal({
               onClick={() => downloadTextFile(`${safeSlug}.cir`, exportSpicePwl(compiled))}
             >
               SPICE PWL
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() =>
+                downloadTextFile(
+                  `${safeSlug}_chamber.cir`,
+                  exportSpiceChamberNetlist(compiled, doc.physics?.spiceLadder)
+                )
+              }
+            >
+              SPICE .cir netlist
+            </button>
+            <button
+              className="iw-btn justify-center"
+              onClick={() =>
+                downloadTextFile(
+                  `${safeSlug}_levelset_bc.json`,
+                  JSON.stringify(exportLevelSetBoundarySpec(compiled, sim), null, 2) + "\n",
+                  "application/json"
+                )
+              }
+            >
+              Level-Set BC JSON
             </button>
             <button
               className="iw-btn justify-center"

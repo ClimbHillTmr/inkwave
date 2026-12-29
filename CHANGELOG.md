@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0] - 2026-12-29
+### Added
+- **5-Segment Viscothermal NCE Wave Solver (`physics/nceViscothermal.ts`)**: Added `simulateNceViscothermal1D()` and `DEFAULT_NCE_PARAMS`, implementing a pure `float64` zero-DOM Radix-2 FFT/IFFT and 10×10 complex boundary-continuity solver with planar-slit Womersley viscous damping `B(ω) = 1 - tanh(λ_v)/λ_v` (Beltman 1998; Wijshoff 2010; Sivaramakrishnan & Boltryk 2014).
+- **Symmetric `Chamber/2 + C_m + D_jet` SPICE Ladder & Multi-Shot Burst Memory (`physics/spiceLadder.ts`)**: Added `simulateSpiceLadder()`, `simulateMultiShotBurst()`, and `exportSpiceChamberNetlist()` (producing runnable Ngspice/LTspice `.cir` circuit netlists with `PWL(...)`, `Cm1`, `D1`, and `.model diode1 D(...)`), modeling sub-threshold meniscus compliance isolation and DoD-frequency acoustic modulation (e.g., 33 kHz vs 200 kHz).
+- **One-Way Coupled Axisymmetric Slender-Jet Break-Off & Level-Set BC Exporter (`physics/nozzleJetting.ts`)**: Added `simulateNozzleJettingOneWay()` (mass-conserving Lagrangian fluid discs with exact Young-Laplace curvature and implicit Thomas-solver Trouton extensional viscosity `3μ`) and `exportLevelSetBoundarySpec()` (COMSOL 2D axisymmetric Level-Set SI parameter & `D/24` mesh guard JSON).
+- **CLI & Web Workbench Integration**: Expanded `PhysicsEngineId` across `@inkwave/core`, `@inkwave/cli`, and `@inkwave/web` to all 4 engines (`bogy-talke-1d`, `lem-helmholtz`, `nce-viscothermal-1d`, `spice-ladder`), added CLI `--engine`, `--jetting`, `--export-spice-circuit`, and `export --format spice-circuit|level-set`, plus Web parameter sliders, one-way break-off risk summary, and `.cir` / Level-Set BC export buttons.
+
 ## [0.4.0] - 2026-12-29
 ### Added
 - **Parameter Provenance Taxonomy & DRC Provenance Gate**: Added explicit `ParameterProvenance` metadata (`official_spec`, `literature`, `measured`, `textbook`, `assumption`) on all built-in head profiles and default analytical models, surfaced provenance badges across the Web workbench, and added `provenance-missing` / `provenance-assumption` DRC rules with CLI `--allow-assumption-provenance` downgrade support.

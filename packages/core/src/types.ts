@@ -141,7 +141,11 @@ export interface TriggerLane {
   segments?: Array<{ start_us: number; dur_us: number; label: string }>;
 }
 
-export type PhysicsEngineId = "bogy-talke-1d" | "lem-helmholtz";
+export type PhysicsEngineId =
+  | "bogy-talke-1d"
+  | "lem-helmholtz"
+  | "nce-viscothermal-1d"
+  | "spice-ladder";
 
 export interface BogyTalkeParams {
   t_a_us: number;
@@ -165,11 +169,191 @@ export interface LemParams {
   velocity_efficiency?: number;
 }
 
+export interface NceSegmentSpec {
+  /** Axial segment length (µm) */
+  length_um: number;
+  /** Planar slit hydraulic height (µm) */
+  height_um: number;
+  /** Channel width (µm) */
+  width_um: number;
+  /** Whether this segment receives piezo actuation strain */
+  active?: boolean;
+}
+
+export interface NceViscothermalParams {
+  /** 5-segment piecewise constant-property channel geometry */
+  segments?: NceSegmentSpec[];
+  /** Undamped fluid speed of sound (m/s) */
+  c0_m_s: number;
+  /** Fluid dynamic viscosity (cP = mPa·s) */
+  viscosity_cp: number;
+  /** Fluid density (kg/m³) */
+  density_kg_m3: number;
+  /** Wall elastic compliance (Pa⁻¹) */
+  wall_compliance_pa_inv: number;
+  /** Piezo strain coupling coefficient (V⁻¹) */
+  piezo_alpha_v_inv: number;
+  /** Capillary ejection threshold (V-eq) */
+  p_cap_v: number;
+  /** Nozzle inertial-capillary time constant (µs) */
+  tau_n_us: number;
+  /** Volume impulse scale (pL / (V·µs)) */
+  volume_scale_pl_per_v_us?: number;
+  /** Orifice diameter (µm) */
+  nozzle_diameter_um?: number;
+  /** Momentum-flux velocity efficiency factor */
+  velocity_efficiency?: number;
+  /** Optional physical Pa -> V-eq scaling divisor */
+  pa_per_v_eq?: number;
+}
+
+export interface SpiceLadderParams {
+  /** Manifold viscous resistance per half-branch (Pa·s/m³) */
+  r_in: number;
+  /** Manifold acoustic inertance per half-branch (Pa·s²/m³) */
+  l_in: number;
+  /** Distributed chamber RLC section resistance (Pa·s/m³) */
+  r_c: number;
+  /** Distributed chamber RLC section inertance (Pa·s²/m³) */
+  l_c: number;
+  /** Distributed chamber node compliance C_c2 (m³/Pa) */
+  c_c2: number;
+  /** Number of RLC sections per half-chamber (default 4) */
+  sections_per_half?: number;
+  /** Piezo voltage-to-pressure gain (Pa/V) */
+  piezo_gain_pa_per_v: number;
+  /** Central nozzle viscous resistance (Pa·s/m³) */
+  r_n: number;
+  /** Central nozzle inertance (Pa·s²/m³) */
+  l_n: number;
+  /** Meniscus capillary compliance C_m (m³/Pa) */
+  c_m: number;
+  /** Laplace capillary ejection threshold pressure (Pa) */
+  p_cap_pa: number;
+  /** Smooth threshold rectifier diode ideality factor */
+  diode_ideality?: number;
+  /** Display conversion factor (Pa per V-eq) */
+  pressure_per_v_eq?: number;
+  /** Optional jetting flow calibration multiplier (default 1.0) */
+  volume_scale_factor?: number;
+  /** Orifice diameter (µm) */
+  nozzle_diameter_um?: number;
+  /** Momentum-flux velocity efficiency factor */
+  velocity_efficiency?: number;
+  /** Optional burst shot count */
+  burst_shots?: number;
+  /** Optional DoD firing frequency (kHz) */
+  dod_freq_khz?: number;
+}
+
+export interface MultiShotBurstShotResult {
+  shotIndex: number;
+  startTime_us: number;
+  drop_vol_pl: number;
+  drop_vel_m_s: number;
+  p_peak_pa: number;
+  p_peak_v_eq: number;
+  ratio_to_shot1: number;
+  initial_meniscus_pressure_pa: number;
+  initial_meniscus_charge_fl: number;
+}
+
+export interface MultiShotBurstResult {
+  shots: number;
+  dod_freq_khz: number;
+  period_us: number;
+  shotResults: MultiShotBurstShotResult[];
+  minRatio: number;
+  maxRatio: number;
+  modulationSpanPct: number;
+  lastToFirstRatio: number;
+  t_us: Float64Array;
+  p_v_eq: Float64Array;
+  meniscus_p_pa: Float64Array;
+}
+
 export interface PhysicsConfig {
   engine: PhysicsEngineId;
   dt_us?: number;
   bogyTalke?: BogyTalkeParams;
   lem?: LemParams;
+  nceViscothermal?: NceViscothermalParams;
+  spiceLadder?: SpiceLadderParams;
+}
+
+export type PinchOffStatus =
+  | "no_ejection"
+  | "clean_single_drop"
+  | "slender_tail_recoil"
+  | "satellite_breakup";
+
+export interface NozzleJettingParams {
+  /** Fluid dynamic viscosity (cP = mPa·s) */
+  viscosity_cp?: number;
+  /** Fluid surface tension (mN/m) */
+  surfaceTension_mn_m?: number;
+  /** Fluid density (kg/m³) */
+  density_kg_m3?: number;
+  /** Nozzle orifice diameter (µm) */
+  nozzleDiameter_um?: number;
+  /** Static meniscus backpressure (mbar, negative) */
+  meniscusPressure_mbar?: number;
+  /** Optional physical Pa per V-eq unit */
+  pa_per_v_eq?: number;
+  /** Maximum coupled 1D free-surface simulation duration (µs) */
+  maxTime_us?: number;
+  /** Axial grid resolution hint */
+  nGrid?: number;
+}
+
+export interface NozzleJettingResult {
+  pinchOffStatus: PinchOffStatus;
+  pinchOffTime_us: number | null;
+  mainDropVolume_pl: number;
+  mainDropVelocity_m_s: number;
+  ligamentLength_um: number;
+  ligamentAspectRatio: number;
+  satelliteRiskScore: number;
+  satelliteCountEstimate: number;
+  neckRadiusHistory_um: number[];
+  tipPositionHistory_um: number[];
+  time_us: number[];
+  oh: number;
+  zNumber: number;
+  pCap_mbar: number;
+  rayleighCriticalRatio: number;
+  couplingMode: "one-way";
+  notes: string[];
+}
+
+export interface LevelSetBoundarySpec {
+  schemaVersion: "1.0";
+  couplingMode: "one-way";
+  modelType: "comsol-2d-axisymmetric-level-set";
+  nozzleDiameter_um: number;
+  nozzleRadius_um: number;
+  fluid: {
+    viscosity_pa_s: number;
+    surfaceTension_n_m: number;
+    density_kg_m3: number;
+    oh: number;
+    zNumber: number;
+  };
+  pressure: {
+    laplaceCapillary_pa: number;
+    meniscusBackpressure_pa: number;
+    peakInlet_pa: number;
+  };
+  levelSet: {
+    reinitialization_gamma_m_s: number;
+    interfaceThickness_epsilon_m: number;
+    recommendedMeshMax_um: number;
+    meshRule: string;
+  };
+  pwl_time_s: number[];
+  pwl_pressure_pa: number[];
+  pwl_velocity_m_s: number[];
+  provenanceNote: string;
 }
 
 export interface DocumentCrosstalkConfig {
